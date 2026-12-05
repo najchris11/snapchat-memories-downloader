@@ -1,6 +1,9 @@
 package com.najdev.snapvault.downloader
 
 import com.najdev.snapvault.metadata.MediaProcessor
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -49,8 +52,15 @@ class AndroidOverlayCombineTest {
         ) = onCombine(outputPath, onWarning)
     }
 
-    private fun combine(processor: MediaProcessor, deleteOriginals: Boolean = true) =
-        combineAndroidOverlayPair(dir, pair, main, overlay, deleteOriginals, processor)
+    private fun combine(processor: MediaProcessor, deleteOriginals: Boolean = true) = runBlocking {
+        val results = mutableListOf<CombineResult>()
+        StagedImageOverlayCombiner(processor).combineAll(
+            dir.absolutePath,
+            deleteOriginals,
+            onProgress = { results += it },
+        )
+        results.single()
+    }
 
     // Regression (#56): Android treated a successful pixel encode as permission to delete
     // both originals even when EXIF copying warned that their metadata had not survived.
@@ -123,22 +133,20 @@ class AndroidOverlayCombineTest {
     // encode was only seen after the output was published and both originals deleted. The
     // checkpoint after the encode must stop the run before either happens.
     @Test
-    fun cancellationDuringEncodeKeepsOriginalsAndPublishesNothing() {
-        var cancelled = false
-        try {
-            combineAndroidOverlayPair(
-                dir, pair, main, overlay, deleteOriginals = true,
+    fun cancellationDuringEncodeKeepsOriginalsAndPublishesNothing() = runBlocking {
+        val job = launch {
+            val encodingScope = this
+            StagedImageOverlayCombiner(
                 mediaProcessor = FakeProcessor { output, _ ->
                     File(output).writeText("composite")
+                    encodingScope.cancel()
                     true
                 },
-                checkCancelled = { throw kotlin.coroutines.cancellation.CancellationException("stop") },
-            )
-        } catch (_: kotlin.coroutines.cancellation.CancellationException) {
-            cancelled = true
+            ).combineAll(dir.absolutePath, deleteOriginals = true, onProgress = {})
         }
+        job.join()
 
-        assertTrue(cancelled, "cancellation must propagate to the caller")
+        assertTrue(job.isCancelled, "cancellation must propagate to the caller")
         assertFalse(File(dir, pair.outputName).exists(), "no output may be published after a Stop")
         assertTrue(main.exists() && overlay.exists(), "originals must survive a Stop")
         assertEquals(listOf(main.name, overlay.name).sorted(), dir.list()!!.sorted(), "staging must be cleaned up")

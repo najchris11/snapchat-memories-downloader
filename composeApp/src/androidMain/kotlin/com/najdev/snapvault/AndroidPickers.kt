@@ -8,6 +8,7 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 actual fun rememberPlatformPickers(): PlatformPickers {
@@ -17,43 +18,90 @@ actual fun rememberPlatformPickers(): PlatformPickers {
     val inspected = remember { mutableStateMapOf<String, AndroidExportDocument>() }
     var onFile by remember { mutableStateOf<((String?) -> Unit)?>(null) }
     var onFolder by remember { mutableStateOf<((String?) -> Unit)?>(null) }
+    var acceptHistoryInBatch by remember { mutableStateOf(false) }
     var onFiles by remember { mutableStateOf<((List<String>) -> Unit)?>(null) }
-    fun accept(document: AndroidExportDocument): String {
-        inspected[document.source.path] = document
-        return document.source.path
+    var unreadablePaths by remember { mutableStateOf(emptySet<String>()) }
+
+    fun discard(document: AndroidExportDocument?) {
+        val history = document?.source as? ExportSource.History
+        if (history != null) File(history.path).delete()
     }
+
+    suspend fun deliver(
+        uris: List<Uri>,
+        tree: Boolean,
+        allowHistory: Boolean,
+        callback: (List<String>) -> Unit,
+    ) {
+        val prepared = mutableListOf<AndroidExportDocument?>()
+        try {
+            withContext(Dispatchers.IO) {
+                for (uri in uris) {
+                    prepared += runCatching { access.prepare(uri, tree, allowHistory) }.getOrNull()
+                }
+            }
+            unreadablePaths = uris.zip(prepared).filter { (_, document) -> document == null }
+                .map { (uri, _) -> uri.toString() }.toSet()
+            val paths = uris.zip(prepared) { uri, document ->
+                if (document == null) uri.toString()
+                else document.source.path.also { inspected[it] = document }
+            }
+            callback(paths)
+        } finally {
+            unreadablePaths = emptySet()
+            // Cancellation during preparation can discard its result before it reaches the UI.
+            // Remove any completed copy that was never registered with the current selection.
+            prepared.filterNotNull()
+                .filterNot { inspected[it.source.path] === it }
+                .forEach(::discard)
+        }
+    }
+
     val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) scope.launch {
-            inspected.remove(uri.toString())
-            val document = withContext(Dispatchers.IO) { runCatching { access.prepare(uri, false) }.getOrNull() }
-            onFile?.invoke(document?.let(::accept) ?: uri.toString())
+        val callback = onFile
+        if (uri != null && callback != null) scope.launch {
+            deliver(listOf(uri), tree = false, allowHistory = true) { callback(it.single()) }
         }
     }
     val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
-        if (uri != null) scope.launch {
-            inspected.remove(uri.toString())
-            val document = withContext(Dispatchers.IO) { runCatching { access.prepare(uri, true) }.getOrNull() }
-            onFolder?.invoke(document?.let(::accept) ?: uri.toString())
+        val callback = onFolder
+        if (uri != null && callback != null) scope.launch {
+            deliver(listOf(uri), tree = true, allowHistory = true) { callback(it.single()) }
         }
     }
     val filesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) scope.launch {
-            uris.forEach { inspected.remove(it.toString()) }
-            val documents = withContext(Dispatchers.IO) { uris.mapNotNull { uri -> runCatching { access.prepare(uri, false) }.getOrNull()?.takeIf { it.source is ExportSource.ZipFile } } }
-            documents.forEach(::accept)
-            onFiles?.invoke(uris.map { it.toString() })
+        val callback = onFiles
+        val allowHistory = acceptHistoryInBatch && uris.size == 1
+        if (uris.isNotEmpty() && callback != null) scope.launch {
+            deliver(uris, tree = false, allowHistory = allowHistory, callback)
         }
     }
     return remember {
         object : PlatformPickers {
-            override fun inspectExportSource(path: String): ExportSource? = inspected[path]?.source
+            override fun inspectExportSource(path: String): ExportSource? =
+                if (path in unreadablePaths) null else inspected[path]?.source
             override fun sourceLabel(path: String): String? = inspected[path]?.label
             override fun pickExportFile(onResult: (String?) -> Unit) { onFile = onResult; fileLauncher.launch(arrayOf("*/*")) }
             override fun pickHtmlFile(onResult: (String?) -> Unit) = pickExportFile(onResult)
             override fun pickFolder(onResult: (String?) -> Unit) = pickOutputFolder(onResult)
             override fun pickOutputFolder(onResult: (String?) -> Unit) = onResult(androidWorkingLibrary(context))
             override fun pickZipFolder(onResult: (String?) -> Unit) { onFolder = onResult; folderLauncher.launch(null) }
-            override fun pickMultipleZips(onResult: (List<String>) -> Unit) { onFiles = onResult; filesLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
+            override fun retainExportAccess(paths: Set<String>) {
+                for (path in inspected.keys - paths) {
+                    discard(inspected.remove(path))
+                }
+            }
+            override fun releaseAllSecurityAccess() = retainExportAccess(emptySet())
+            override fun pickExportFiles(onResult: (List<String>) -> Unit) {
+                acceptHistoryInBatch = true
+                onFiles = onResult
+                filesLauncher.launch(arrayOf("*/*"))
+            }
+            override fun pickMultipleZips(onResult: (List<String>) -> Unit) {
+                acceptHistoryInBatch = false
+                onFiles = onResult
+                filesLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+            }
         }
     }
 }

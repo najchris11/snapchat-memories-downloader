@@ -4,6 +4,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import org.jetbrains.compose.resources.stringResource
 import snapchat_memories_downloader.composeapp.generated.resources.Res
+import snapchat_memories_downloader.composeapp.generated.resources.picker_export_files_title
+import snapchat_memories_downloader.composeapp.generated.resources.picker_export_filter
 import snapchat_memories_downloader.composeapp.generated.resources.picker_history_filter
 import snapchat_memories_downloader.composeapp.generated.resources.picker_history_title
 import snapchat_memories_downloader.composeapp.generated.resources.picker_output_title
@@ -23,6 +25,8 @@ data class PickerTitles(
     val zipFolder: String,
     val zipFiles: String,
     val zipFilesFilter: String,
+    val exportFilter: String = historyFilter,
+    val exportFiles: String = historyFile,
 )
 
 /**
@@ -49,8 +53,22 @@ internal fun historyFileChooser(title: String, filterDescription: String) = JFil
     fileFilter = FileNameExtensionFilter(filterDescription, "json", "html")
 }
 
-class DesktopPickers(private val titles: PickerTitles) : PlatformPickers {
+class DesktopPickers internal constructor(
+    private val titles: PickerTitles,
+    private val osName: String,
+    private val showSwingDialog: (JFileChooser) -> Int,
+) : PlatformPickers {
+    constructor(titles: PickerTitles) : this(titles, System.getProperty("os.name"), { it.showOpenDialog(null) })
+
     override fun pickExportFile(onResult: (String?) -> Unit) {
+        if (!usesNativeFileDialog(osName)) {
+            val chooser = historyFileChooser(titles.historyFile, titles.exportFilter).apply {
+                fileFilter = FileNameExtensionFilter(titles.exportFilter, "zip", "json", "html")
+            }
+            val approved = showSwingDialog(chooser) == JFileChooser.APPROVE_OPTION
+            onResult(if (approved) chooser.selectedFile?.absolutePath else null)
+            return
+        }
         val dialog = FileDialog(null as Frame?, titles.historyFile, FileDialog.LOAD)
         dialog.setFilenameFilter { _, name ->
             name.substringAfterLast('.').lowercase() in setOf("zip", "json", "html")
@@ -59,10 +77,28 @@ class DesktopPickers(private val titles: PickerTitles) : PlatformPickers {
         onResult(dialog.file?.let { java.io.File(dialog.directory, it).absolutePath })
     }
 
+    override fun pickExportFiles(onResult: (List<String>) -> Unit) {
+        if (!usesNativeFileDialog(osName)) {
+            val chooser = zipFilesChooser(titles.exportFiles, titles.exportFilter).apply {
+                fileFilter = FileNameExtensionFilter(titles.exportFilter, "zip", "json", "html")
+            }
+            val approved = showSwingDialog(chooser) == JFileChooser.APPROVE_OPTION
+            onResult(if (approved) chooser.selectedFiles.map { it.absolutePath } else emptyList())
+            return
+        }
+        val dialog = FileDialog(null as Frame?, titles.exportFiles, FileDialog.LOAD)
+        dialog.setFilenameFilter { _, name ->
+            name.substringAfterLast('.').lowercase() in setOf("zip", "json", "html")
+        }
+        dialog.isMultipleMode = true
+        dialog.isVisible = true
+        onResult(dialog.files.map { it.absolutePath })
+    }
+
     override fun pickHtmlFile(onResult: (String?) -> Unit) {
-        if (!usesNativeFileDialog()) {
+        if (!usesNativeFileDialog(osName)) {
             val chooser = historyFileChooser(titles.historyFile, titles.historyFilter)
-            val approved = chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION
+            val approved = showSwingDialog(chooser) == JFileChooser.APPROVE_OPTION
             onResult(if (approved) chooser.selectedFile.absolutePath else null)
             return
         }
@@ -108,9 +144,9 @@ class DesktopPickers(private val titles: PickerTitles) : PlatformPickers {
     }
 
     override fun pickMultipleZips(onResult: (List<String>) -> Unit) {
-        if (!usesNativeFileDialog()) {
+        if (!usesNativeFileDialog(osName)) {
             val chooser = zipFilesChooser(titles.zipFiles, titles.zipFilesFilter)
-            val approved = chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION
+            val approved = showSwingDialog(chooser) == JFileChooser.APPROVE_OPTION
             onResult(if (approved) chooser.selectedFiles.map { it.absolutePath } else emptyList())
             return
         }
@@ -132,6 +168,8 @@ actual fun rememberPlatformPickers(): PlatformPickers {
         zipFolder = stringResource(Res.string.picker_zip_folder_title),
         zipFiles = stringResource(Res.string.picker_zip_files_title),
         zipFilesFilter = stringResource(Res.string.picker_zip_files_filter),
+        exportFilter = stringResource(Res.string.picker_export_filter),
+        exportFiles = stringResource(Res.string.picker_export_files_title),
     )
     return remember(titles) { DesktopPickers(titles) }
 }

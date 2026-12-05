@@ -239,13 +239,7 @@ fun SettingsScreen(
             }
         } else {
             SettingsCard {
-                MediaEnvironmentSection(
-                    hasExifTool = hasExifTool,
-                    hasFFmpeg = hasFFmpeg,
-                    onVerifyDependencies = onVerifyDependencies,
-                    usesDesktopTooling = false,
-                    mediaCapabilities = platformMediaCapabilities,
-                )
+                MediaEnvironmentSection(platformMediaCapabilities)
             }
         }
 
@@ -390,30 +384,13 @@ fun SettingsScreen(
 }
 
 @Composable
-internal fun MediaEnvironmentSection(
-    hasExifTool: Boolean,
-    hasFFmpeg: Boolean,
-    onVerifyDependencies: () -> Unit,
-    usesDesktopTooling: Boolean,
-    mediaCapabilities: MediaCapabilities,
-) {
+internal fun MediaEnvironmentSection(mediaCapabilities: MediaCapabilities) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         SettingsSectionLabel(
-            icon = if (usesDesktopTooling) Icons.Outlined.Terminal else Icons.Outlined.BuildCircle,
-            text = stringResource(
-                if (usesDesktopTooling) Res.string.set_deps_title else Res.string.set_capabilities_title
-            ),
+            icon = Icons.Outlined.BuildCircle,
+            text = stringResource(Res.string.set_capabilities_title),
         )
-
-        if (usesDesktopTooling) {
-            DesktopDependencyList(
-                hasExifTool = hasExifTool,
-                hasFFmpeg = hasFFmpeg,
-                onVerifyDependencies = onVerifyDependencies,
-            )
-        } else {
-            CapabilityList(mediaCapabilities)
-        }
+        CapabilityList(mediaCapabilities)
     }
 }
 
@@ -447,51 +424,6 @@ private fun ManualUpdateSection(checkForUpdates: suspend () -> UpdateCheckResult
                 null -> Unit
             }
         }
-    }
-}
-
-@Composable
-private fun DesktopDependencyList(
-    hasExifTool: Boolean,
-    hasFFmpeg: Boolean,
-    onVerifyDependencies: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        DependencyItem(
-            name = stringResource(Res.string.set_dep_exiftool_name),
-            description = stringResource(Res.string.set_dep_exiftool_description),
-            status = if (hasExifTool) DependencyStatus.READY else DependencyStatus.MISSING,
-            icon = Icons.Outlined.GpsFixed,
-            modifier = Modifier.weight(1f),
-        )
-        DependencyItem(
-            name = stringResource(Res.string.set_dep_ffmpeg_name),
-            description = stringResource(Res.string.set_dep_ffmpeg_description),
-            status = if (hasFFmpeg) DependencyStatus.READY else DependencyStatus.MISSING,
-            icon = Icons.Outlined.Videocam,
-            modifier = Modifier.weight(1f),
-        )
-    }
-
-    TextButton(onClick = onVerifyDependencies) {
-        Text(
-            text = stringResource(Res.string.set_deps_refresh),
-            style = MaterialTheme.typography.bodySmall,
-            color = SnapVaultColors.info,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-    val hint = binaryInstallHint()
-    if ((!hasExifTool || !hasFFmpeg) && hint.isNotEmpty()) {
-        Text(
-            hint,
-            style = MaterialTheme.typography.labelSmall,
-            lineHeight = 16.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 

@@ -10,6 +10,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -137,15 +139,13 @@ class NarrowLayoutTest {
         vm.dispose()
     }
 
-    // The two source buttons were a fixed Row: on the folded Duo "Choose export folder" was
-    // squeezed into a three-line pill. They wrap onto separate lines instead.
     @Test
-    fun theSourceButtonsWrapRatherThanSqueeze() = runComposeUiTest {
+    fun exportChooserFitsTheFoldedDuo() = runComposeUiTest {
         val vm = idleDashboardViewModel()
         setContent { SnapVaultTheme(darkMode = false) { Box(Modifier.width(330.dp)) { DashboardScreen(vm, {}, windowSize = WindowSize.Compact) } } }
-        val folder = onNodeWithText("Choose export folder").fetchSemanticsNode().size
-        val file = onNodeWithText("Choose export file").fetchSemanticsNode().size
-        assertTrue(folder.height <= file.height, "one line, like its neighbour: ${folder.height} vs ${file.height}px")
+        onNodeWithText("Choose export").performClick()
+        onNodeWithText("Files").assertIsDisplayed()
+        onNodeWithText("Folder").assertIsDisplayed()
         vm.dispose()
     }
 }

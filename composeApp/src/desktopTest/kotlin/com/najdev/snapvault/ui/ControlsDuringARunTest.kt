@@ -259,7 +259,8 @@ class ControlsDuringARunTest {
                 )
             }
         }
-        onNodeWithText("Choose export file").performScrollTo().performClick()
+        onNodeWithText("Choose export").performScrollTo().performClick()
+        onNodeWithText("Files").performClick()
         onNodeWithText("Choose an output folder").performScrollTo().performClick()
         onNode(hasText("Download memories") and isToggleable()).performScrollTo().performClick()
         onNodeWithText("Start run").performClick()

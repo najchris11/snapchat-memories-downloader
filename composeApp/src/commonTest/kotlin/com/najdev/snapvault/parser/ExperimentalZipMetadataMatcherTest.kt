@@ -21,7 +21,7 @@ class ExperimentalZipMetadataMatcherTest {
         val plan = buildExperimentalZipMetadataPlan(entries, records)
 
         assertTrue(plan.warnings.isEmpty(), plan.warnings.toString())
-        assertEquals("Matched 1 of 1 memories to history by exact capture time.", plan.matchSummary)
+        assertEquals(ZipMatchSummary(matched = 1, total = 1), plan.matchSummary)
         assertEquals(48.2, plan.targets.first().latitude)
         assertEquals("2024-01-01 12:00:00 UTC", plan.targets.last().dateStr)
         assertNull(plan.targets.last().latitude)

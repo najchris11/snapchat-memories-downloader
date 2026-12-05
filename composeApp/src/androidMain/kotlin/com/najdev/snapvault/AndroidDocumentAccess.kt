@@ -1,7 +1,6 @@
 package com.najdev.snapvault
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.najdev.snapvault.downloader.sortExportZipPaths
@@ -13,10 +12,6 @@ import java.util.UUID
 internal data class AndroidExportDocument(val source: ExportSource, val label: String)
 
 internal class AndroidDocumentAccess(private val context: Context) {
-    fun keepReadAccess(uri: Uri) {
-        runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-    }
-
     /** Reopen a seekable provider FD through procfs; pipe-only providers use streaming. */
     fun directory(path: String): List<DocumentZipEntry>? = runCatching {
         context.contentResolver.openFileDescriptor(Uri.parse(path), "r")?.use { descriptor ->
@@ -33,15 +28,15 @@ internal class AndroidDocumentAccess(private val context: Context) {
         return sortExportZipPaths(byName.keys.toList()).mapNotNull { byName[it]?.uri?.toString() }
     }
 
-    fun prepare(uri: Uri, tree: Boolean): AndroidExportDocument? {
-        keepReadAccess(uri)
+    fun prepare(uri: Uri, tree: Boolean, allowHistory: Boolean): AndroidExportDocument? {
+        // The selected source lives in the Dashboard session, so the picker grant is enough.
         if (tree) {
             val folder = DocumentFile.fromTreeUri(context, uri) ?: return null
             if (archives(uri.toString()).isNotEmpty()) return AndroidExportDocument(ExportSource.ZipFolder(uri.toString()), folder.name.orEmpty())
             for (relative in listOf("memories_history.json", "json/memories_history.json", "memories_history.html", "html/memories_history.html")) {
                 var document: DocumentFile? = folder
                 for (part in relative.split('/')) document = document?.findFile(part)
-                if (document?.isFile == true) return history(document)
+                if (allowHistory && document?.isFile == true) return history(document)
             }
             return null
         }
@@ -49,7 +44,7 @@ internal class AndroidDocumentAccess(private val context: Context) {
         val name = document.name ?: return null
         return when (name.substringAfterLast('.').lowercase()) {
             "zip" -> AndroidExportDocument(ExportSource.ZipFile(uri.toString()), name)
-            "json", "html" -> history(document)
+            "json", "html" -> if (allowHistory) history(document) else null
             else -> null
         }
     }

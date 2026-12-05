@@ -16,8 +16,10 @@ data class ZipMetadataTarget(
 data class ZipMetadataPlan(
     val targets: List<ZipMetadataTarget>,
     val warnings: List<String> = emptyList(),
-    val matchSummary: String? = null,
+    val matchSummary: ZipMatchSummary? = null,
 )
+
+data class ZipMatchSummary(val matched: Int, val total: Int)
 
 enum class MediaKind { Image, Video }
 
@@ -154,13 +156,7 @@ fun buildExperimentalZipMetadataPlan(
     if (memoryEntries.isNotEmpty() && matchedCount == 0) {
         warnings += "No files could be matched to memories_history.json by exact capture timestamp; using ZIP capture times or filename dates."
     }
-    val matchSummary = if (matchedCount > 0) {
-        val unmatchedCount = memoryEntries.size - matchedCount
-        buildString {
-            append("Matched $matchedCount of ${memoryEntries.size} memories to history by exact capture time.")
-            if (unmatchedCount > 0) append(" Used ZIP capture times or filename dates for the rest.")
-        }
-    } else null
+    val matchSummary = if (matchedCount > 0) ZipMatchSummary(matchedCount, memoryEntries.size) else null
     if (ambiguousLocationCount > 0) {
         warnings += "$ambiguousLocationCount file(s) had an ambiguous capture timestamp or conflicting location; GPS was omitted for those to avoid tagging the wrong file."
     }

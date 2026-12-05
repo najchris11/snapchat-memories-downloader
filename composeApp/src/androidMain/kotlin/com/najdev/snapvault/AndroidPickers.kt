@@ -87,6 +87,9 @@ actual fun rememberPlatformPickers(): PlatformPickers {
             override fun pickOutputFolder(onResult: (String?) -> Unit) = onResult(androidWorkingLibrary(context))
             override fun pickZipFolder(onResult: (String?) -> Unit) { onFolder = onResult; folderLauncher.launch(null) }
             override fun retainExportAccess(paths: Set<String>) {
+                // Keep the established read-only grant for accepted archives, including SAF
+                // trees that must still be readable by a fresh process.
+                paths.mapNotNull(inspected::get).forEach { access.persistArchiveReadAccess(it.source) }
                 for (path in inspected.keys - paths) {
                     discard(inspected.remove(path))
                 }

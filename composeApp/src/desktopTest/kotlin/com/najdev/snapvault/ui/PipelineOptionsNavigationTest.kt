@@ -121,6 +121,7 @@ class PipelineOptionsNavigationTest {
         }
 
         onNodeWithText(CHOOSE_EXPORT).performScrollTo().performClick()
+        onNodeWithText("Files").performClick()
         onNodeWithText(OUTPUT_PLACEHOLDER).performScrollTo().performClick()
         toggleOff(DOWNLOAD)
         toggleOff(METADATA)
@@ -160,6 +161,7 @@ class PipelineOptionsNavigationTest {
             }
         }
         onNodeWithText(CHOOSE_EXPORT).performClick()
+        onNodeWithText("Files").performClick()
 
         onNode(switch(DOWNLOAD)).assertIsOn()
         onNode(switch(METADATA)).assertIsOn()
@@ -170,7 +172,7 @@ class PipelineOptionsNavigationTest {
     }
 
     private companion object {
-        const val CHOOSE_EXPORT = "Choose export file"
+        const val CHOOSE_EXPORT = "Choose export"
         const val OUTPUT_PLACEHOLDER = "Choose an output folder"
         const val DOWNLOAD = "Download memories"
         const val METADATA = "Write date and location metadata"

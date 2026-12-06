@@ -27,6 +27,7 @@ import com.najdev.snapvault.ui.theme.SnapVaultColors
 import com.najdev.snapvault.ui.theme.SnapVaultTheme
 import okio.Path.Companion.toPath
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -63,10 +64,31 @@ class DashboardScreenTest {
             outputFolderMemory = com.najdev.snapvault.OutputFolderMemory.None,
         )
         setContent { SnapVaultTheme(darkMode = true) { DashboardScreen(viewModel, {}) } }
-        onNodeWithText(stringResource("source_choose_file")).performClick()
+        onNodeWithText("Choose export").performClick()
+        onNodeWithText("Files").performClick()
         waitForIdle()
         onNodeWithText(stringResource("source_detected_history")).assertExists()
         onNodeWithText("/history.json").assertExists()
+        viewModel.dispose()
+    }
+
+    // Multiple entry buttons made users decide how many archives they would pick up front.
+    @Test
+    fun oneChooseExportEntryOpensFileAndFolderChoices() = runComposeUiTest {
+        val viewModel = idleDashboardViewModel()
+        setContent { SnapVaultTheme(darkMode = true) { DashboardScreen(viewModel, {}) } }
+
+        onAllNodes(hasText("Choose export") and hasClickAction()).assertCountEquals(1)
+        onNodeWithText("Choose export file").assertDoesNotExist()
+        onNodeWithText("Choose export folder").assertDoesNotExist()
+        onNodeWithText("Choose multiple ZIPs").assertDoesNotExist()
+        onNodeWithText("Files").assertDoesNotExist()
+        onNodeWithText("Folder").assertDoesNotExist()
+        onNode(hasText("Choose export") and hasClickAction()).performClick()
+        onNode(hasText("Files") and hasClickAction()).assertIsDisplayed()
+        onNode(hasText("Folder") and hasClickAction()).assertIsDisplayed()
+        onNodeWithText("Cancel").performClick()
+        onNodeWithText("Files").assertDoesNotExist()
         viewModel.dispose()
     }
 
@@ -106,29 +128,31 @@ class DashboardScreenTest {
     // Folder and file used to be exclusive tabs; a ZIP picked through the file route could
     // leave Start disabled when the folder tab was active.
     @Test
-    fun zipSourceShowsBothPickerActionsAndEnablesStartForEitherSelection() = runComposeUiTest {
+    fun chooseExportEnablesStartForFileOrFolderSelection() = runComposeUiTest {
         val viewModel = idleDashboardViewModel(object : PlatformPickers {
             override fun pickHtmlFile(onResult: (String?) -> Unit) = onResult(null)
             override fun pickOutputFolder(onResult: (String?) -> Unit) = onResult("/library")
             override fun pickZipFolder(onResult: (String?) -> Unit) = onResult("/exports")
-            override fun inspectExportSource(path: String) = com.najdev.snapvault.ExportSource.ZipFolder(path)
-            override fun pickMultipleZips(onResult: (List<String>) -> Unit) = onResult(listOf("/exports/memories.zip"))
+            override fun inspectExportSource(path: String) = if (path.endsWith(".zip")) {
+                com.najdev.snapvault.ExportSource.ZipFile(path)
+            } else com.najdev.snapvault.ExportSource.ZipFolder(path)
+            override fun pickMultipleZips(onResult: (List<String>) -> Unit) = onResult(emptyList())
+            override fun pickExportFiles(onResult: (List<String>) -> Unit) = onResult(listOf("/exports/memories.zip"))
         })
         setContent {
             SnapVaultTheme(darkMode = true) { DashboardScreen(viewModel = viewModel, onNavigateToSettings = {}) }
         }
 
-        onNodeWithText(stringResource("source_choose_folder")).assertIsDisplayed()
-        onNodeWithText(stringResource("source_choose_multiple")).assertIsDisplayed()
-        onAllNodes(hasText(stringResource("source_choose_multiple")) and isToggleable()).assertCountEquals(0)
         onNode(hasText("Start", substring = true) and hasClickAction()).assertIsNotEnabled()
 
         viewModel.pickOutputFolder()
-        onNodeWithText(stringResource("source_choose_multiple")).performClick()
+        onNodeWithText("Choose export").performClick()
+        onNodeWithText("Files").performClick()
         waitForIdle()
         onNode(hasText("Start", substring = true) and hasClickAction()).assertIsEnabled()
 
-        onNodeWithText(stringResource("source_choose_folder")).performClick()
+        onNodeWithText("Choose export").performClick()
+        onNodeWithText("Folder").performClick()
         waitForIdle()
         onNode(hasText("Start", substring = true) and hasClickAction()).assertIsEnabled()
         viewModel.dispose()
@@ -139,26 +163,97 @@ class DashboardScreenTest {
     @Test
     fun zipFilesButtonNamesOneArchiveAndCountsSeveral() = runComposeUiTest {
         var chosen = listOf("/exports/memories-1.zip")
+        var retained = emptySet<String>()
         val viewModel = idleDashboardViewModel(object : PlatformPickers {
             override fun pickHtmlFile(onResult: (String?) -> Unit) = onResult(null)
             override fun pickOutputFolder(onResult: (String?) -> Unit) = onResult("/library")
             override fun pickZipFolder(onResult: (String?) -> Unit) = onResult("/exports")
-            override fun pickMultipleZips(onResult: (List<String>) -> Unit) = onResult(chosen)
+            override fun pickMultipleZips(onResult: (List<String>) -> Unit) = onResult(emptyList())
+            override fun pickExportFiles(onResult: (List<String>) -> Unit) = onResult(chosen)
+            override fun retainExportAccess(paths: Set<String>) {
+                retained = paths
+            }
+            override fun inspectExportSource(path: String) = when {
+                path.endsWith(".zip") -> com.najdev.snapvault.ExportSource.ZipFile(path)
+                path.endsWith(".json") -> com.najdev.snapvault.ExportSource.History(path)
+                else -> null
+            }
         })
         setContent {
             SnapVaultTheme(darkMode = true) { DashboardScreen(viewModel = viewModel, onNavigateToSettings = {}) }
         }
 
-        onNodeWithText(stringResource("source_choose_multiple")).performClick()
+        onNodeWithText("Choose export").performClick()
+        onNodeWithText("Files").performClick()
         waitForIdle()
         onNodeWithText("memories-1.zip").assertIsDisplayed()
 
-        chosen = listOf("/exports/memories-1.zip", "/downloads/memories-2.zip")
-        onNodeWithText(stringResource("source_choose_multiple")).performClick()
+        assertEquals(setOf("/exports/memories-1.zip"), retained)
+
+        chosen = listOf("/downloads/memories-2.zip", "/exports/memories-1.zip")
+        onNodeWithText("Choose export").performClick()
+        onNodeWithText("Files").performClick()
         waitForIdle()
         onNodeWithText("2 ZIP files selected").assertIsDisplayed()
         onNodeWithText("memories-1.zip").assertIsDisplayed()
         onNodeWithText("memories-2.zip").assertIsDisplayed()
+        val archives = setOf("/exports/memories-1.zip", "/downloads/memories-2.zip")
+        assertEquals(archives, retained)
+        val history = "/app/import-history/history-staged.json"
+        chosen = listOf(history, "/downloads/third.zip")
+        onNodeWithText("Choose export").performClick()
+        onNodeWithText("Files").performClick()
+        onNodeWithText(stringResource("source_unsupported")).assertIsDisplayed()
+        onNodeWithText("2 ZIP files selected").assertIsDisplayed()
+        assertEquals(archives, retained)
+
+        chosen = emptyList()
+        onNodeWithText("Choose export").performClick()
+        onNodeWithText("Files").performClick()
+        onNodeWithText("2 ZIP files selected").assertIsDisplayed()
+        assertEquals(archives, retained)
+
+        chosen = listOf(history)
+        onNodeWithText("Choose export").performClick()
+        onNodeWithText("Files").performClick()
+        onNodeWithText(stringResource("source_detected_history")).assertIsDisplayed()
+        assertEquals(setOf(history), retained)
+        onNodeWithText("Clear selection").performClick()
+        waitForIdle()
+        assertTrue(retained.isEmpty())
+        onNodeWithText("memories-1.zip").assertDoesNotExist()
+        onNodeWithText("memories-2.zip").assertDoesNotExist()
+        onNodeWithText("Choose export").assertIsDisplayed()
+        viewModel.dispose()
+    }
+
+    // Android can still be copying a history file after its picker has closed.
+    @Test
+    fun clearedSourceCannotBeRestoredByALatePickerResult() = runComposeUiTest {
+        var response: ((List<String>) -> Unit)? = null
+        var retained = emptySet<String>()
+        val viewModel = idleDashboardViewModel(object : PlatformPickers {
+            override fun pickHtmlFile(onResult: (String?) -> Unit) = onResult(null)
+            override fun pickOutputFolder(onResult: (String?) -> Unit) = onResult(null)
+            override fun pickZipFolder(onResult: (String?) -> Unit) = onResult(null)
+            override fun pickMultipleZips(onResult: (List<String>) -> Unit) = onResult(emptyList())
+            override fun pickExportFiles(onResult: (List<String>) -> Unit) { response = onResult }
+            override fun inspectExportSource(path: String) = com.najdev.snapvault.ExportSource.History(path)
+            override fun retainExportAccess(paths: Set<String>) { retained = paths }
+        })
+        setContent { SnapVaultTheme(darkMode = true) { DashboardScreen(viewModel, {}) } }
+        onNodeWithText("Choose export").performClick()
+        onNodeWithText("Files").performClick()
+        runOnIdle { checkNotNull(response)(listOf("/history.json")) }
+        onNodeWithText(stringResource("source_detected_history")).assertIsDisplayed()
+
+        onNodeWithText("Choose export").performClick()
+        onNodeWithText("Files").performClick()
+        onNodeWithText("Clear selection").performClick()
+        runOnIdle { checkNotNull(response)(listOf("/late-history.json")) }
+        onNodeWithText(stringResource("source_detected_history")).assertDoesNotExist()
+        assertEquals(ImportMode.Zip, viewModel.importMode)
+        assertTrue(retained.isEmpty())
         viewModel.dispose()
     }
 

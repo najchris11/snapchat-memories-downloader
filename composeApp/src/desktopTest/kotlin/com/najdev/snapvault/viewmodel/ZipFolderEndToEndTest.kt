@@ -52,11 +52,11 @@ class ZipFolderEndToEndTest {
         library = File(root, "library").apply { mkdirs() }
     }
 
-    private class Pickers(private val zips: String, private val output: String, private val chosenZips: List<String> = emptyList()) : PlatformPickers {
+    private class Pickers(private val zips: String, private val output: String, private val chooseZips: () -> List<String>) : PlatformPickers {
         override fun pickHtmlFile(onResult: (String?) -> Unit) = onResult(null)
         override fun pickOutputFolder(onResult: (String?) -> Unit) = onResult(output)
         override fun pickZipFolder(onResult: (String?) -> Unit) = onResult(zips)
-        override fun pickMultipleZips(onResult: (List<String>) -> Unit) = onResult(chosenZips)
+        override fun pickMultipleZips(onResult: (List<String>) -> Unit) = onResult(chooseZips())
     }
 
     private class RecordingMetadata : MediaProcessor {
@@ -108,11 +108,15 @@ class ZipFolderEndToEndTest {
 
     private lateinit var lateViewModel: DashboardViewModel
 
-    private fun viewModel(metadata: RecordingMetadata, vararg chosenZips: String): DashboardViewModel = DashboardViewModel(
+    private fun viewModel(
+        metadata: RecordingMetadata,
+        vararg chosenZips: String,
+        chooseZips: () -> List<String> = { chosenZips.toList() },
+    ): DashboardViewModel = DashboardViewModel(
         zipPipelineRunner = SamplingRunner(DesktopZipPipelineRunner(metadata)) { progressSamples += it },
         mediaProcessor = metadata,
         fileSystem = FileSystem.SYSTEM,
-        pickers = Pickers(zipFolder.path, library.path, chosenZips.toList()),
+        pickers = Pickers(zipFolder.path, library.path, chooseZips),
         outputDirectoryLocker = UnenforcedOutputDirectoryLocker,
         outputFolderMemory = OutputFolderMemory.None,
     ).apply {
@@ -203,6 +207,7 @@ class ZipFolderEndToEndTest {
             assertTrue(progressSamples.any { it.startsWith("Metadata: 0 / ") }, progressSamples.toString())
             assertFalse(viewModel.hasWarnings, viewModel.logs.joinToString("\n"))
             assertTrue(viewModel.logs.any { "Found 2 ZIP files." in it })
+            assertTrue(viewModel.logs.any { "Matched 1 of 2 memories to history by exact capture time." in it })
             val firstLog = viewModel.logs.indexOfFirst { "memories-2.zip:" in it }
             val secondLog = viewModel.logs.indexOfFirst { "memories-10.zip:" in it }
             assertTrue(firstLog >= 0 && secondLog > firstLog, "numbered archives must be read in numeric order")
@@ -239,6 +244,7 @@ class ZipFolderEndToEndTest {
         }.toByteArray()
         val archive = exportZip(
             "memories-1.zip", mediaName, bytes, "2024-03-11T12:34:56Z",
+            history = """{"Saved Media":[{"Date":"2024-03-11 12:34:56 UTC","Media Type":"Image"}]}""",
             overlay = overlayName to overlayBytes,
         )
         val viewModel = viewModel(RecordingMetadata(), archive.path)
@@ -251,6 +257,7 @@ class ZipFolderEndToEndTest {
 
             assertEquals("Run complete", viewModel.progressText, viewModel.logs.joinToString("\n"))
             assertTrue("Extracting: 2 / 2" in progressSamples, progressSamples.toString())
+            assertTrue(viewModel.logs.any { "Matched 1 of 1 memory to history by exact capture time." in it })
             assertContentEquals(bytes, File(library, mediaName).readBytes())
             assertContentEquals(overlayBytes, File(library, overlayName).readBytes())
             assertTrue(VaultIndex.read(FileSystem.SYSTEM, library.path).containsKey(mediaName))
@@ -295,9 +302,14 @@ class ZipFolderEndToEndTest {
         val moved = exportZip("memories-2.zip", secondName, jpeg(0x2266CC), "2024-03-12T08:09:10Z")
         val elsewhere = File(root, "downloads").apply { mkdirs() }
         val second = File(elsewhere, moved.name).also { moved.renameTo(it) }
-        val viewModel = viewModel(RecordingMetadata(), first.path, second.path)
+        val batches = listOf(listOf(first.path), listOf(second.path, first.path), emptyList()).iterator()
+        val viewModel = viewModel(RecordingMetadata(), chooseZips = batches::next)
 
         try {
+            viewModel.pickMultipleZips()
+            assertEquals(listOf(first.path), viewModel.selectedZipFiles)
+            viewModel.pickMultipleZips()
+            assertEquals(listOf(first.path, second.path), viewModel.selectedZipFiles)
             viewModel.pickMultipleZips()
             assertEquals(listOf(first.path, second.path), viewModel.selectedZipFiles)
             assertEquals(null, viewModel.zipFolder)

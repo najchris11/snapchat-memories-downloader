@@ -100,10 +100,6 @@ class PlatformCapabilityUiTest {
         setContent {
             SnapVaultTheme(darkMode = true) {
                 MediaEnvironmentSection(
-                    hasExifTool = false,
-                    hasFFmpeg = false,
-                    onVerifyDependencies = {},
-                    usesDesktopTooling = false,
                     mediaCapabilities = MediaCapabilities(
                         imageMetadata = CapabilityLevel.Full,
                         videoMetadata = CapabilityLevel.Partial,
@@ -130,10 +126,6 @@ class PlatformCapabilityUiTest {
         setContent {
             SnapVaultTheme(darkMode = true) {
                 MediaEnvironmentSection(
-                    hasExifTool = false,
-                    hasFFmpeg = false,
-                    onVerifyDependencies = {},
-                    usesDesktopTooling = false,
                     mediaCapabilities = MediaCapabilities(
                         imageMetadata = CapabilityLevel.Full,
                         videoMetadata = CapabilityLevel.Partial,
@@ -151,28 +143,4 @@ class PlatformCapabilityUiTest {
         row("Combine video overlays", "Unavailable").assertIsDisplayed()
     }
 
-    @Test
-    fun desktopEnvironmentKeepsActionableBinaryDetection() = runComposeUiTest {
-        setContent {
-            SnapVaultTheme(darkMode = true) {
-                MediaEnvironmentSection(
-                    hasExifTool = true,
-                    hasFFmpeg = false,
-                    onVerifyDependencies = {},
-                    usesDesktopTooling = true,
-                    mediaCapabilities = MediaCapabilities(
-                        imageMetadata = CapabilityLevel.Full,
-                        videoMetadata = CapabilityLevel.Full,
-                        imageOverlayCombine = CapabilityLevel.Full,
-                        videoOverlayCombine = CapabilityLevel.Full,
-                    ),
-                )
-            }
-        }
-
-        onNodeWithText("Helper tools").assertIsDisplayed()
-        onNodeWithText("ExifTool").assertIsDisplayed()
-        onNodeWithText("FFmpeg").assertIsDisplayed()
-        onNodeWithText("Image metadata").assertDoesNotExist()
-    }
 }

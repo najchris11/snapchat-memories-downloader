@@ -40,6 +40,9 @@ class SettingsDependencySectionTest {
         onNodeWithText("Helper tools").assertIsDisplayed()
         onNodeWithText("ExifTool").assertIsDisplayed()
         onNodeWithText("FFmpeg").assertIsDisplayed()
+        onNodeWithText("Found").assertIsDisplayed()
+        onNodeWithText("Not found").assertIsDisplayed()
+        onNodeWithText("Media capabilities").assertDoesNotExist()
     }
 
     @Test
@@ -102,7 +105,7 @@ class SettingsDependencySectionTest {
             } else {
                 SettingsScreen(
                     hasExifTool = true,
-                    hasFFmpeg = true,
+                    hasFFmpeg = false,
                     onVerifyDependencies = {},
                     downloadFolder = null,
                     onResetIndex = {},

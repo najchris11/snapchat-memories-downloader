@@ -304,14 +304,69 @@ class DashboardViewModel(
     var sourceSelectionFailed by mutableStateOf(false)
         private set
 
-    fun pickExportFile() = pickers.pickExportFile { it?.let(::selectExportSource) }
-    fun pickExportFolder() = pickers.pickZipFolder { it?.let(::selectExportSource) }
+    private var exportAccessPaths = emptySet<String>()
+
+    private var exportRequest = 0L
+
+    fun pickExportFiles() {
+        val request = ++exportRequest
+        pickers.pickExportFiles { paths ->
+            if (request == exportRequest) selectExportFiles(paths)
+            else pickers.retainExportAccess(exportAccessPaths)
+        }
+    }
+
+    private fun selectExportFiles(paths: List<String>) {
+        if (paths.isEmpty()) return
+        if (!isRunning) {
+            val sources = paths.map(::inspectExportSource)
+            val single = sources.singleOrNull()
+            when {
+                single is ExportSource.History -> applyExportSource(single, paths.toSet())
+                sources.all { it is ExportSource.ZipFile } -> {
+                    val selected = (selectedZipFiles + sources.filterIsInstance<ExportSource.ZipFile>().map { it.path }).distinct()
+                    applyExportSource(ExportSource.ZipFile(selected.first()), exportAccessPathsForZipBatch() + paths.toSet())
+                    selectedZipFiles = selected
+                }
+                else -> sourceSelectionFailed = true
+            }
+        }
+        pickers.retainExportAccess(exportAccessPaths)
+    }
+
+    private fun exportAccessPathsForZipBatch(): Set<String> =
+        if (selectedZipFiles.isEmpty()) emptySet() else exportAccessPaths
+
+    private fun inspectExportSource(path: String): ExportSource? = try {
+        pickers.inspectExportSource(path) ?: detectExportSource(fileSystem, path)
+    } catch (_: Exception) {
+        null
+    }
+
+    fun pickExportFile() = pickSingleExport(pickers::pickExportFile)
+    fun pickExportFolder() = pickSingleExport(pickers::pickZipFolder)
+
+    private fun pickSingleExport(pick: ((String?) -> Unit) -> Unit) {
+        val request = ++exportRequest
+        pick { path ->
+            if (path != null && request == exportRequest) selectExportSource(path)
+            else pickers.retainExportAccess(exportAccessPaths)
+        }
+    }
 
     fun selectExportSource(path: String) {
-        if (isRunning) return
-        val source = try { pickers.inspectExportSource(path) ?: detectExportSource(fileSystem, path) } catch (_: Exception) { null }
-        sourceSelectionFailed = source == null
-        if (source == null) return
+        ++exportRequest
+        if (!isRunning) {
+            val source = inspectExportSource(path)
+            if (source == null) sourceSelectionFailed = true
+            else applyExportSource(source, setOf(path))
+        }
+        pickers.retainExportAccess(exportAccessPaths)
+    }
+
+    private fun applyExportSource(source: ExportSource, accessPaths: Set<String>) {
+        exportAccessPaths = accessPaths
+        sourceSelectionFailed = false
         detectedSource = source
         htmlFile = null
         zipFolder = null
@@ -389,20 +444,34 @@ class DashboardViewModel(
             zipSourceMode = ZipSourceMode.Folder
         }
     }
-    fun pickMultipleZips() = pickers.pickMultipleZips { paths ->
-        if (isRunning) return@pickMultipleZips
-        if (paths.any { it.startsWith("content://") && pickers.inspectExportSource(it) !is ExportSource.ZipFile }) {
-            sourceSelectionFailed = true
-            return@pickMultipleZips
+    fun pickMultipleZips() {
+        val request = ++exportRequest
+        pickers.pickMultipleZips { paths ->
+            if (request == exportRequest && !isRunning && paths.isNotEmpty()) {
+                if (paths.any { it.startsWith("content://") && pickers.inspectExportSource(it) !is ExportSource.ZipFile }) {
+                    sourceSelectionFailed = true
+                } else {
+                    val selected = (selectedZipFiles + paths).distinct()
+                    applyExportSource(ExportSource.ZipFile(selected.first()), exportAccessPathsForZipBatch() + paths.toSet())
+                    selectedZipFiles = selected
+                }
+            }
+            pickers.retainExportAccess(exportAccessPaths)
         }
-        if (paths.isNotEmpty()) {
-            selectedZipFiles = paths
-            zipFolder = null
-            importMode = ImportMode.Zip
-            zipSourceMode = ZipSourceMode.MultipleFiles
-            detectedSource = ExportSource.ZipFile(paths.first())
-            sourceSelectionFailed = false
-        }
+    }
+
+    fun clearExportSource() {
+        if (isRunning) return
+        ++exportRequest
+        importMode = ImportMode.Zip
+        zipSourceMode = ZipSourceMode.Folder
+        htmlFile = null
+        zipFolder = null
+        selectedZipFiles = emptyList()
+        detectedSource = null
+        sourceSelectionFailed = false
+        exportAccessPaths = emptySet()
+        pickers.retainExportAccess(exportAccessPaths)
     }
 
     fun changeImportMode(mode: ImportMode) { importMode = mode }
@@ -693,6 +762,8 @@ class DashboardViewModel(
     }
 
     fun dispose() {
+        ++exportRequest
+        exportAccessPaths = emptySet()
         favoriteIntents.close()
         scope.cancel()
         pickers.releaseAllSecurityAccess()
@@ -1071,7 +1142,14 @@ class DashboardViewModel(
                     log("[INFO] Precise matching found memories_history.json in ${plural(Res.plurals.count_zip_files, memoryJsonSources.size)}; merged into ${plural(Res.plurals.count_records, records.size)}.")
                 }
                 val plan = buildExperimentalZipMetadataPlan(itemsByZip.values.flatten(), records)
-                plan.matchSummary?.let { log("[INFO] $it") }
+                plan.matchSummary?.let { summary ->
+                    val total = plural(Res.plurals.count_memories, summary.total)
+                    val message = getString(Res.string.zip_match_summary, summary.matched, total)
+                    val fallback = if (summary.matched < summary.total) {
+                        " " + getString(Res.string.zip_match_fallback)
+                    } else ""
+                    log("[INFO] $message$fallback")
+                }
                 plan.warnings.forEach { log("[WARN] $it") }
                 if (plan.targets.isEmpty()) {
                     log("[WARN] Precise matching found no files to tag; writing dates only.")

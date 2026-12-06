@@ -458,8 +458,8 @@ private fun FolderResult(text: String, ok: Boolean) {
 private fun ChooseFoldersStep() {
     StepHeading(Res.string.onb_folders_title)
     StepBody(Res.string.onb_folders_body)
-    PhaseCard(Icons.Outlined.FolderZip, Res.string.onb_folders_source_folder_title, Res.string.onb_folders_source_folder_body)
-    PhaseCard(Icons.Outlined.FileCopy, Res.string.onb_folders_source_files_title, Res.string.onb_folders_source_files_body)
+    PhaseCard(Icons.Outlined.FolderZip, Res.string.source_folder, Res.string.onb_folders_source_folder_body)
+    PhaseCard(Icons.Outlined.FileCopy, Res.string.source_files, Res.string.onb_folders_source_files_body)
     StepNote(stringResource(Res.string.onb_folders_space), Icons.Outlined.FolderOpen)
     StepNote(stringResource(Res.string.onb_folders_resume), Icons.Outlined.Schedule)
 }

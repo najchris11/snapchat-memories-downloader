@@ -23,6 +23,28 @@ class DesktopPickersTest {
         assertTrue(usesNativeFileDialog("Windows 11"))
     }
 
+    // The Dashboard files route needs multi-select for ZIPs without losing history file support.
+    @Test
+    fun linuxDashboardPickerAcceptsExportsAndReportsCancellation() {
+        val titles = PickerTitles("Export", "History", "Output", "ZIP folder", "ZIP files", "ZIP archives")
+        val exports = listOf(File("memories-1.zip"), File("memories-2.zip"))
+        var approve = true
+        val picker = DesktopPickers(titles, "Linux") { chooser ->
+            assertTrue(chooser.isMultiSelectionEnabled)
+            assertTrue(exports.all(chooser.fileFilter::accept))
+            assertTrue(chooser.fileFilter.accept(File("memories_history.json")))
+            assertTrue(chooser.fileFilter.accept(File("memories_history.html")))
+            assertFalse(chooser.fileFilter.accept(File("unrelated.txt")))
+            chooser.selectedFiles = exports.toTypedArray()
+            if (approve) JFileChooser.APPROVE_OPTION else JFileChooser.CANCEL_OPTION
+        }
+        val results = mutableListOf<List<String>>()
+        picker.pickExportFiles { results += it }
+        approve = false
+        picker.pickExportFiles { results += it }
+        assertEquals(listOf(exports.map { it.absolutePath }, emptyList()), results)
+    }
+
     @Test
     fun zipChooserSelectsSeveralFilesAndOnlyOffersZips() {
         val chooser = zipFilesChooser("Choose your Snapchat ZIP files", "ZIP archives")

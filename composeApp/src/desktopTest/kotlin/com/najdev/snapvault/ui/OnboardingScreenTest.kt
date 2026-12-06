@@ -217,11 +217,9 @@ class OnboardingScreenTest {
                 }
             }
             repeat(2) { onNodeWithText(stringResource("onb_next")).performClick() }
-            onNodeWithText(stringResource("onb_folders_source_folder_title")).assertIsDisplayed()
-            onNodeWithText(stringResource("onb_folders_source_files_title")).assertIsDisplayed()
+            onNodeWithText(stringResource("source_folder")).assertIsDisplayed()
+            onNodeWithText(stringResource("source_files")).assertIsDisplayed()
         }
-        assertEquals(stringResource("source_choose_folder"), stringResource("onb_folders_source_folder_title"))
-        assertEquals(stringResource("source_choose_multiple"), stringResource("onb_folders_source_files_title"))
     }
 
     // The space advice promised SnapVault "offers a way through if the disk is tight". That

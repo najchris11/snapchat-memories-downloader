@@ -13,29 +13,33 @@ import platform.UIKit.UIWindow
 import platform.UIKit.UIWindowScene
 import platform.darwin.NSObject
 
-private enum class PickerSlot { HTML, ZIP_FOLDER, ZIP_FILES }
-
 class IosPickers : PlatformPickers {
     // Retain a strong reference to the active delegate while the picker is presented.
     // UIDocumentPickerViewController.delegate is a weak reference in UIKit.
     private var activeDelegate: PickerDelegate? = null
 
-    // Track active security-scoped URLs per slot so HTML index, ZIP source, and Output folder
-    // stay concurrently accessible during sync execution without revoking each other.
-    private val accessedUrlsBySlot = mutableMapOf<PickerSlot, List<NSURL>>()
+    // Keep only one successful start per path, including paths selected in earlier batches.
+    private val accessedUrls = mutableMapOf<String, NSURL>()
 
     // The picked path is a sandbox location (".../CoreSimulator/Devices/<id>/.../Documents/x.zip"
     // on a simulator), which the Dashboard used to show in full.
     override fun sourceLabel(path: String): String = sourceDisplayName(path)
 
     override fun pickExportFile(onResult: (String?) -> Unit) {
-        presentPicker(slot = PickerSlot.HTML, types = listOf("public.zip-archive", "public.json", "public.html", "public.plain-text"), multiple = false) { urls ->
+        presentPicker(types = listOf("public.zip-archive", "public.json", "public.html", "public.plain-text"), multiple = false) { urls ->
             onResult(urls.firstOrNull()?.path)
         }
     }
 
+    override fun pickExportFiles(onResult: (List<String>) -> Unit) {
+        presentPicker(
+            types = listOf("public.zip-archive", "com.pkware.zip-archive", "public.json", "public.html", "public.plain-text"),
+            multiple = true,
+        ) { urls -> onResult(urls.mapNotNull { it.path }) }
+    }
+
     override fun pickHtmlFile(onResult: (String?) -> Unit) {
-        presentPicker(slot = PickerSlot.HTML, types = listOf("public.html", "public.plain-text"), multiple = false) { urls ->
+        presentPicker(types = listOf("public.html", "public.plain-text"), multiple = false) { urls ->
             onResult(urls.firstOrNull()?.path)
         }
     }
@@ -52,43 +56,31 @@ class IosPickers : PlatformPickers {
     }
 
     override fun pickZipFolder(onResult: (String?) -> Unit) {
-        presentPicker(slot = PickerSlot.ZIP_FOLDER, types = listOf("public.folder"), multiple = false) { urls ->
+        presentPicker(types = listOf("public.folder"), multiple = false) { urls ->
             onResult(urls.firstOrNull()?.path)
         }
     }
 
     override fun pickMultipleZips(onResult: (List<String>) -> Unit) {
-        presentPicker(slot = PickerSlot.ZIP_FILES, types = listOf("public.zip-archive", "com.pkware.zip-archive"), multiple = true) { urls ->
+        presentPicker(types = listOf("public.zip-archive", "com.pkware.zip-archive"), multiple = true) { urls ->
             onResult(urls.mapNotNull { it.path })
         }
     }
 
-    override fun releaseAllSecurityAccess() {
-        accessedUrlsBySlot.values.flatten().forEach { url ->
-            try {
-                url.stopAccessingSecurityScopedResource()
-            } catch (_: Exception) {}
-        }
-        accessedUrlsBySlot.clear()
-    }
+    override fun releaseAllSecurityAccess() = retainExportAccess(emptySet())
 
-    private fun stopSecurityAccessForSlot(slot: PickerSlot) {
-        accessedUrlsBySlot.remove(slot)?.forEach { url ->
-            try {
-                url.stopAccessingSecurityScopedResource()
-            } catch (_: Exception) {}
+    override fun retainExportAccess(paths: Set<String>) {
+        val obsoletePaths = accessedUrls.keys - paths
+        for (path in obsoletePaths) {
+            accessedUrls.remove(path)?.stopAccessingSecurityScopedResource()
         }
     }
 
     private fun presentPicker(
-        slot: PickerSlot,
         types: List<String>,
         multiple: Boolean,
-        onPicked: (List<NSURL>) -> Unit
+        onPicked: (List<NSURL>) -> Unit,
     ) {
-        // Stop security access only for prior selections of this specific slot
-        stopSecurityAccessForSlot(slot)
-
         val rootVc = topViewController() ?: run {
             onPicked(emptyList())
             return
@@ -96,8 +88,10 @@ class IosPickers : PlatformPickers {
 
         val delegate = PickerDelegate { urls, startedUrls ->
             activeDelegate = null
-            if (startedUrls.isNotEmpty()) {
-                accessedUrlsBySlot[slot] = startedUrls
+            for (url in startedUrls) {
+                val path = url.path
+                if (path == null || path in accessedUrls) url.stopAccessingSecurityScopedResource()
+                else accessedUrls[path] = url
             }
             onPicked(urls)
         }

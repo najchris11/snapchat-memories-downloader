@@ -1,7 +1,5 @@
 package com.najdev.snapvault.ui
 
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -160,7 +158,6 @@ fun DashboardScreen(
 
 // ── Controls ─────────────────────────────────────────────────────────────────
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DashboardControls(
     viewModel: DashboardViewModel,
@@ -222,20 +219,48 @@ private fun DashboardControls(
                 text = stringResource(Res.string.dash_source_title)
             )
 
-            // Wraps: as a fixed Row, the folded iPhone Duo squeezed "Choose export folder" into a
-            // three-line pill beside its neighbour.
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = viewModel::pickExportFile, enabled = !viewModel.isRunning) {
-                    Text(stringResource(Res.string.source_choose_file))
-                }
-                OutlinedButton(onClick = viewModel::pickExportFolder, enabled = !viewModel.isRunning) {
-                    Text(stringResource(Res.string.source_choose_folder))
-                }
+            var choosingExport by remember { mutableStateOf(false) }
+            LaunchedEffect(viewModel.isRunning) {
+                if (viewModel.isRunning) choosingExport = false
             }
-            TextButton(onClick = viewModel::pickMultipleZips, enabled = !viewModel.isRunning) {
-                Text(stringResource(Res.string.source_choose_multiple))
+            OutlinedButton(onClick = { choosingExport = true }, enabled = !viewModel.isRunning) {
+                Text(stringResource(Res.string.source_choose_export))
             }
             val zips = viewModel.selectedZipFiles
+            if (choosingExport && !viewModel.isRunning) {
+                AlertDialog(
+                    onDismissRequest = { choosingExport = false },
+                    title = { Text(stringResource(Res.string.source_choose_export)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = {
+                                choosingExport = false
+                                viewModel.pickExportFiles()
+                            }) {
+                                Text(stringResource(Res.string.source_files))
+                            }
+                            Text(stringResource(if (zips.isEmpty()) Res.string.source_files_help else Res.string.source_more_files_help))
+                            OutlinedButton(onClick = {
+                                choosingExport = false
+                                viewModel.pickExportFolder()
+                            }) {
+                                Text(stringResource(Res.string.source_folder))
+                            }
+                            Text(stringResource(Res.string.source_folder_help))
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { choosingExport = false }) {
+                            Text(stringResource(Res.string.source_cancel))
+                        }
+                    },
+                )
+            }
+            if (viewModel.detectedSource != null || zips.isNotEmpty()) {
+                TextButton(onClick = viewModel::clearExportSource, enabled = !viewModel.isRunning) {
+                    Text(stringResource(Res.string.lib_clear_selection))
+                }
+            }
             if (zips.size > 1) {
                 // Every picked ZIP by name. It used to say "Detected ZIP archive" over the first
                 // one alone, which read as if the others would be ignored.

@@ -125,7 +125,7 @@ class StagedImageOverlayCombiner(
 
         val stagedFile = File(stagingDir, "combine-${stagingCounter.incrementAndGet()}-${outputFile.name}")
         val encoded = try {
-            if (pair.isVideo) {
+            val success = if (pair.isVideo) {
                 val encode = checkNotNull(videoEncoder)
                 encode(mainFile.absolutePath, overlayFile.absolutePath, stagedFile.absolutePath)
             } else {
@@ -136,6 +136,9 @@ class StagedImageOverlayCombiner(
                     onWarning = { warnings += it },
                 )
             }
+            // A blocking encode may complete after Stop. Let the catch remove staging.
+            coroutineContext.ensureActive()
+            success
         } catch (e: CancellationException) {
             stagedFile.delete()
             throw e

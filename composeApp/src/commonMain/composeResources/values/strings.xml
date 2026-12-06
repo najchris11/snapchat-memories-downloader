@@ -27,6 +27,8 @@
     <string name="opt_write_location_metadata">Write date and location metadata</string>
     <string name="opt_write_date_metadata">Write date metadata</string>
     <string name="opt_precise_matching">Precise time + GPS matching</string>
+    <string name="zip_match_summary">Matched %1$d of %2$s to history by exact capture time.</string>
+    <string name="zip_match_fallback">Used ZIP capture times or filename dates for the rest.</string>
     <string name="zip_precise_matching_log">[INFO] Using ZIP capture times and adding GPS from unambiguous history matches.</string>
     <!-- Shown wherever the chosen options write a GPS position into the files (D18). -->
     <string name="opt_gps_disclosure">Where a location is known, it is saved inside each photo and video. Anyone you share those files with can see where they were taken.</string>
@@ -168,6 +170,8 @@
     <string name="picker_zip_folder_title">Choose a Snapchat export folder</string>
     <string name="picker_zip_files_title">Choose your Snapchat ZIP files</string>
     <string name="picker_zip_files_filter">ZIP archives</string>
+    <string name="picker_export_files_title">Choose Snapchat export files</string>
+    <string name="picker_export_filter">Snapchat exports (ZIP, JSON or HTML)</string>
     <string name="picker_history_filter">Snapchat history (JSON or HTML)</string>
 
     <!-- Log panel -->
@@ -304,15 +308,13 @@
     <string name="onb_download_folder_created">Created. Drop your ZIP files in there as they download.</string>
     <string name="onb_download_folder_existed">That folder already exists. Drop your ZIP files in it as they download.</string>
     <string name="onb_download_folder_failed">Could not create it: %1$s. You can still choose any folder yourself at the next step.</string>
-    <string name="onb_download_folder_mobile">On this device, pick your ZIP files with the ZIP files button on the Dashboard when you are ready.</string>
+    <string name="onb_download_folder_mobile">On this device, pick your ZIP files with Choose export on the Dashboard when you are ready.</string>
 
     <!-- Step 3 -->
     <string name="onb_folders_title">Point SnapVault at the ZIPs</string>
-    <string name="onb_folders_body">On the Dashboard you choose two things: the source, which is where your ZIP files are, and the output folder, where the finished library is written. There are two ways to choose the source.</string>
-    <string name="onb_folders_source_folder_title">Choose export folder</string>
+    <string name="onb_folders_body">On the Dashboard you choose two things: the source, which is where your ZIP files are, and the output folder, where the finished library is written. Select Choose export, then Files or Folder.</string>
     <string name="onb_folders_source_folder_body">Pick the folder and SnapVault imports every ZIP inside it. Best when you saved all of the downloads in one place.</string>
-    <string name="onb_folders_source_files_title">Choose multiple ZIPs</string>
-    <string name="onb_folders_source_files_body">Pick the archives themselves, and select as many as you need in one go: hold Ctrl or Shift on desktop, or tap each one on a phone. Best when they are spread across different folders.</string>
+    <string name="onb_folders_source_files_body">Choose one or more ZIPs, or one history file. To add ZIPs from another folder, reopen Choose export and select Files again.</string>
     <string name="onb_folders_space">Leave at least as much free space in the output folder as your ZIP files take up — every photo and video is written out in full before anything is cleaned up. SnapVault checks before it starts, and stops without writing anything if there is not enough room.</string>
     <string name="onb_folders_resume">You can stop a run and start it again later. Finished files are recorded, so a second run picks up where the first left off rather than starting over.</string>
 
@@ -434,13 +436,17 @@
     </plurals>
     <string name="opt_keep_originals">Keep original unmerged files</string>
     <string name="opt_combine_keep_helper">Combined copies are added alongside the original photo or video and overlay. Duplicate cleanup is controlled separately.</string>
-    <string name="source_choose_file">Choose export file</string>
-    <string name="source_choose_folder">Choose export folder</string>
-    <string name="source_choose_multiple">Choose multiple ZIPs</string>
+    <string name="source_choose_export">Choose export</string>
+    <string name="source_cancel">Cancel</string>
+    <string name="source_files">Files</string>
+    <string name="source_folder">Folder</string>
+    <string name="source_files_help">Choose one or more ZIPs, or one JSON or HTML history file.</string>
+    <string name="source_more_files_help">Choose ZIPs to add, or one history file to replace your selection.</string>
+    <string name="source_folder_help">Choose a folder containing ZIPs or a Snapchat history file.</string>
     <string name="source_detected_zip_folder">Detected ZIP folder — archives will be imported locally.</string>
     <string name="source_detected_zip">Detected ZIP archive</string>
     <string name="source_detected_history">Detected memories history — media will be downloaded from Snapchat.</string>
-    <string name="source_unsupported">Could not read a supported export. Choose a ZIP, a folder containing ZIPs or memories_history.json / .html, or a history file. The previous selection is unchanged.</string>
+    <string name="source_unsupported">Could not read a supported export. Choose ZIPs together, one history file, or an export folder. The previous selection is unchanged.</string>
     <string name="set_update_privacy">Checks GitHub for the latest stable release only when you click. No automatic checks or installations.</string>
     <string name="set_update_check">Check for updates</string>
     <string name="set_update_checking">Checking for updates…</string>

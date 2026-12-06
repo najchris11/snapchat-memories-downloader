@@ -13,8 +13,14 @@ import java.util.UUID
 internal data class AndroidExportDocument(val source: ExportSource, val label: String)
 
 internal class AndroidDocumentAccess(private val context: Context) {
-    fun keepReadAccess(uri: Uri) {
-        runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    fun persistArchiveReadAccess(source: ExportSource) {
+        if (source is ExportSource.History) return
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                Uri.parse(source.path),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
     }
 
     /** Reopen a seekable provider FD through procfs; pipe-only providers use streaming. */
@@ -33,15 +39,14 @@ internal class AndroidDocumentAccess(private val context: Context) {
         return sortExportZipPaths(byName.keys.toList()).mapNotNull { byName[it]?.uri?.toString() }
     }
 
-    fun prepare(uri: Uri, tree: Boolean): AndroidExportDocument? {
-        keepReadAccess(uri)
+    fun prepare(uri: Uri, tree: Boolean, allowHistory: Boolean = true): AndroidExportDocument? {
         if (tree) {
             val folder = DocumentFile.fromTreeUri(context, uri) ?: return null
             if (archives(uri.toString()).isNotEmpty()) return AndroidExportDocument(ExportSource.ZipFolder(uri.toString()), folder.name.orEmpty())
             for (relative in listOf("memories_history.json", "json/memories_history.json", "memories_history.html", "html/memories_history.html")) {
                 var document: DocumentFile? = folder
                 for (part in relative.split('/')) document = document?.findFile(part)
-                if (document?.isFile == true) return history(document)
+                if (allowHistory && document?.isFile == true) return history(document)
             }
             return null
         }
@@ -49,7 +54,7 @@ internal class AndroidDocumentAccess(private val context: Context) {
         val name = document.name ?: return null
         return when (name.substringAfterLast('.').lowercase()) {
             "zip" -> AndroidExportDocument(ExportSource.ZipFile(uri.toString()), name)
-            "json", "html" -> history(document)
+            "json", "html" -> if (allowHistory) history(document) else null
             else -> null
         }
     }

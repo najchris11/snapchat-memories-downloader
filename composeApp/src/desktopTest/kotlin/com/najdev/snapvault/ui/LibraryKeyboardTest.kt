@@ -13,17 +13,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -115,6 +119,55 @@ class LibraryKeyboardTest {
     }
 
     // ── Wiring ───────────────────────────────────────────────────────────────
+
+    @Test
+    fun draggingTheLibraryScrollbarReachesTheLastMemory() = runComposeUiTest {
+        setContent {
+            SnapVaultTheme(darkMode = true) {
+                LibraryGrid(
+                    items = items(41),
+                    selectedIndex = LIBRARY_NO_SELECTION,
+                    onSelect = {},
+                    onOpen = {},
+                    compact = true,
+                    focusRequester = remember { FocusRequester() },
+                    modifier = Modifier.size(420.dp, 400.dp),
+                )
+            }
+        }
+
+        onNodeWithText("Memory 40").assertDoesNotExist()
+        onNodeWithTag("LibraryScrollbar").performMouseInput {
+            moveTo(Offset(center.x, top + 2f))
+            press()
+            moveTo(Offset(center.x, bottom - 1f))
+            release()
+        }
+        onNodeWithText("Memory 40").assertIsDisplayed()
+    }
+
+    @Test
+    fun libraryScrollbarDisappearsWhenTheGridFits() = runComposeUiTest {
+        var itemCount by mutableStateOf(41)
+        setContent {
+            SnapVaultTheme(darkMode = true) {
+                LibraryGrid(
+                    items = items(itemCount),
+                    selectedIndex = LIBRARY_NO_SELECTION,
+                    onSelect = {},
+                    onOpen = {},
+                    compact = false,
+                    focusRequester = remember { FocusRequester() },
+                    modifier = Modifier.size(400.dp),
+                )
+            }
+        }
+
+        onNodeWithTag("LibraryScrollbar").assertIsDisplayed()
+        runOnIdle { itemCount = 1 }
+        onNodeWithText("Memory 0").assertIsDisplayed()
+        onNodeWithTag("LibraryScrollbar").assertDoesNotExist()
+    }
 
     @Test
     fun arrowKeysMoveTheGridSelection() = runComposeUiTest {

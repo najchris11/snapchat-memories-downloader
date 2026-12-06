@@ -1308,33 +1308,35 @@ internal fun LibraryGrid(
         }
     }
 
-    LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Adaptive(minSize = if (compact) 130.dp else 160.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier
-            .focusRequester(focusRequester)
-            .focusable()
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                val target = libraryGridTarget(event.key, selectedIndex, items.size, columns)
-                when {
-                    target != null -> { onSelect(target); true }
-                    selectedIndex >= 0 && (event.key == Key.Enter || event.key == Key.Spacebar) -> {
-                        onOpen(selectedIndex)
-                        true
+    LibraryGridViewport(gridState, modifier) { gridModifier ->
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(minSize = if (compact) 130.dp else 160.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = gridModifier
+                .focusRequester(focusRequester)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val target = libraryGridTarget(event.key, selectedIndex, items.size, columns)
+                    when {
+                        target != null -> { onSelect(target); true }
+                        selectedIndex >= 0 && (event.key == Key.Enter || event.key == Key.Spacebar) -> {
+                            onOpen(selectedIndex)
+                            true
+                        }
+                        else -> false
                     }
-                    else -> false
                 }
+        ) {
+            itemsIndexed(items) { index, item ->
+                MediaCard(
+                    item = item,
+                    selected = index == selectedIndex,
+                    onClick = { onOpen(index) },
+                )
             }
-    ) {
-        itemsIndexed(items) { index, item ->
-            MediaCard(
-                item = item,
-                selected = index == selectedIndex,
-                onClick = { onOpen(index) },
-            )
         }
     }
 }

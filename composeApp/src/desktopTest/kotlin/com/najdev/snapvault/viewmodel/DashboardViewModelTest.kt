@@ -1356,7 +1356,7 @@ class DashboardViewModelTest {
             val files = if (count == 1) "1 file" else "2 files"
             assertTrue(viewModel.logs.any { "$memory, $files parsed" in it }, viewModel.logs.toString())
             assertTrue(viewModel.logs.any { "Indexed $memory across 1 ZIP file" in it }, viewModel.logs.toString())
-            assertTrue(viewModel.logs.any { "Done — $memory, 0 files on disk" in it }, viewModel.logs.toString())
+            assertTrue(viewModel.logs.any { "Done — $memory, 0 ZIP media entries extracted or already present" in it }, viewModel.logs.toString())
         }
     }
 
@@ -1432,7 +1432,8 @@ class DashboardViewModelTest {
     }
 
     // Extraction used a bare count and a fixed "errors" noun, which hid what was counted
-    // and produced "1 errors". The final disk count must agree with the same results.
+    // and produced "1 errors". The completion line counts successful extraction results,
+    // which can differ from the final folder contents after overlay merging or deduplication.
     @Test
     fun extractionLogAgreesWithOneAndTwoFilesAndErrors() {
         for (count in 1..2) {
@@ -1445,9 +1446,11 @@ class DashboardViewModelTest {
                 mode = ImportMode.Zip,
             )
             viewModel.runWith(combine = false)
-            val files = if (count == 1) "1 file" else "2 files"
             assertTrue(viewModel.logs.any { it == "[INFO] Extracted ${if (count == 1) "1 new file" else "2 new files"}, 0 existing files." }, viewModel.logs.toString())
-            assertTrue(viewModel.logs.any { "Done — ${if (count == 1) "1 memory" else "2 memories"}, $files on disk" in it }, viewModel.logs.toString())
+            val memory = if (count == 1) "1 memory" else "2 memories"
+            val media = if (count == 1) "1 ZIP media entry" else "2 ZIP media entries"
+            val summary = "[SUCCESS] Done — $memory, $media extracted or already present."
+            assertTrue(summary in viewModel.logs, viewModel.logs.toString())
 
             val existing = outcomeViewModel(
                 OutcomeRunner(zips = listOf(realZip(*entries.toTypedArray())), extractResults = results.map { it.copy(skipped = true) }),
@@ -1455,6 +1458,7 @@ class DashboardViewModelTest {
             )
             existing.runWith(combine = false)
             assertTrue(existing.logs.any { it == "[INFO] Extracted 0 new files, ${if (count == 1) "1 existing file" else "2 existing files"}." }, existing.logs.toString())
+            assertTrue(summary in existing.logs, existing.logs.toString())
 
             val errors = results.map { it.copy(error = "broken") }
             val failed = outcomeViewModel(

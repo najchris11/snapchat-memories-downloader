@@ -173,15 +173,16 @@ class ExperimentalZipMetadataMatcherTest {
     fun testAmbiguousLocationCollisionDropsGpsButKeepsDate() {
         // Two photos saved in the exact same second at two different cities: there is no
         // identifier that says which record belongs to which file, so GPS must not be
-        // guessed — but the date is safe since it's identical for both records.
+        // guessed — but the date is safe since it's identical for both records. The warning
+        // counts the memory once even though both its main and overlay lose GPS.
         val entries = listOf(
             HtmlMemoryEntry(
                 fileName = "2024-03-05_A-main.jpg",
                 uuid = "A",
                 date = "2024-03-05",
                 isVideo = false,
-                hasOverlay = false,
-                overlayFileName = null,
+                hasOverlay = true,
+                overlayFileName = "2024-03-05_A-overlay.png",
                 captureEpochSecond = 1709626530L,
             ),
         )
@@ -204,11 +205,13 @@ class ExperimentalZipMetadataMatcherTest {
 
         val plan = buildExperimentalZipMetadataPlan(entries, records)
 
-        assertEquals(1, plan.targets.size)
-        assertEquals("2024-03-05 08:15:30 UTC", plan.targets[0].dateStr)
-        assertNull(plan.targets[0].latitude)
-        assertNull(plan.targets[0].longitude)
-        assertTrue(plan.warnings.any { it.contains("conflicting location") })
+        assertEquals(2, plan.targets.size)
+        plan.targets.forEach { target ->
+            assertEquals("2024-03-05 08:15:30 UTC", target.dateStr)
+            assertNull(target.latitude)
+            assertNull(target.longitude)
+        }
+        assertEquals(1, plan.ambiguousMemoryCount)
     }
 
     @Test
@@ -262,7 +265,7 @@ class ExperimentalZipMetadataMatcherTest {
             assertNull(target.longitude)
             assertEquals("2024-03-05 08:15:30 UTC", target.dateStr)
         }
-        assertTrue(plan.warnings.any { it.contains("conflicting location") })
+        assertEquals(2, plan.ambiguousMemoryCount)
     }
 
     @Test
@@ -303,7 +306,7 @@ class ExperimentalZipMetadataMatcherTest {
         assertNull(plan.targets[0].latitude)
         assertNull(plan.targets[0].longitude)
         assertEquals("2024-03-05 08:15:30 UTC", plan.targets[0].dateStr)
-        assertTrue(plan.warnings.any { it.contains("conflicting location") })
+        assertEquals(1, plan.ambiguousMemoryCount)
     }
 
     @Test
@@ -323,7 +326,7 @@ class ExperimentalZipMetadataMatcherTest {
             assertNull(it.latitude)
             assertNull(it.longitude)
         }
-        assertTrue(plan.warnings.any { it.contains("ambiguous") })
+        assertEquals(2, plan.ambiguousMemoryCount)
     }
 
     @Test
@@ -343,6 +346,7 @@ class ExperimentalZipMetadataMatcherTest {
             assertEquals(40.0, it.latitude)
             assertEquals(-83.0, it.longitude)
         }
+        assertEquals(0, plan.ambiguousMemoryCount)
         assertTrue(plan.warnings.isEmpty())
     }
 

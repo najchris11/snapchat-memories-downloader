@@ -30,11 +30,30 @@ class PrWorkflowTest(unittest.TestCase):
                 block = self.block(name, "  ")
                 self.assertNotIn("continue-on-error:", block)
                 self.assertIn("needs: changes", block)
-                self.assertIn("always()", block)
+                self.assertIn("!cancelled()", block)
                 self.assertIn("needs.changes.result != 'success'", block)
                 self.assertIn("needs.changes.outputs.build != 'false'", block)
                 self.assertIn("name: Check change detection", block)
                 self.assertIn("run: exit 1", block)
+
+    # always() is true even for a cancelled run, so superseded runs built to the end and the
+    # new push queued behind them in the concurrency group for five minutes.
+    def test_superseded_runs_can_be_cancelled(self):
+        conditions = re.findall(r"^\s+if: (.*)$", self.source, re.M)
+        self.assertTrue(conditions)
+        for condition in conditions:
+            self.assertNotIn("always()", condition)
+
+    # PRs only read caches written on main, and GitHub evicts any unused for seven days. With
+    # releases weeks apart every PR started cold, so main must refresh them more often.
+    def test_main_refreshes_caches_before_they_expire(self):
+        cron = re.search(r"^  schedule:\n(?:    #.*\n)*    - cron: '(.*)'$", self.source, re.M)
+        self.assertIsNotNone(cron, "missing schedule trigger")
+        _, _, day, month, weekday = cron.group(1).split()
+        step = re.fullmatch(r"\*/(\d+)", day)
+        self.assertIsNotNone(step, "expected an every-N-days schedule")
+        self.assertLess(int(step.group(1)), 7)
+        self.assertEqual(("*", "*"), (month, weekday))
 
     def test_diff_includes_deletions_and_renames_as_nul_delimited_paths(self):
         block = self.block("changes", "  ")

@@ -1,6 +1,7 @@
 package com.najdev.snapvault.viewmodel
 
 import com.najdev.snapvault.ImportManifest
+import com.najdev.snapvault.ImportMode
 import com.najdev.snapvault.OutputFolderMemory
 import com.najdev.snapvault.PlatformPickers
 import com.najdev.snapvault.ZipSourceMode
@@ -252,12 +253,16 @@ class LowSpaceImportTest {
     /** Runs an import that does not fit, leaving the view model holding an offer for part1.zip. */
     private fun offeredPart1(choose: DashboardViewModel.() -> Unit): DashboardViewModel {
         val gb = 1024L * 1024 * 1024
-        val runner = budgetOverriding(DesktopZipPipelineRunner(DesktopMediaProcessor())) { archives ->
+        val refusing = budgetOverriding(DesktopZipPipelineRunner(DesktopMediaProcessor())) { archives ->
             ExtractionBudget(
                 requiredBytes = 8 * gb,
                 availableBytes = 3 * gb,
                 archives = archives.map { it.copy(requiredBytes = gb, archiveBytes = gb, onOutputVolume = true) },
             )
+        }
+        // The accepted import measures free space again; this machine's real figure must not decide.
+        val runner = object : ZipPipelineRunner by refusing {
+            override fun availableSpace(outputDir: String): Long = 10 * gb
         }
         val viewModel = viewModel(emptyList(), runner, lowSpaceDeleteEnabled = true).apply {
             pipelineOptions.runMetadata = false
@@ -305,9 +310,12 @@ class LowSpaceImportTest {
         val viewModel = offeredPart1 { selectExportSource(offered.path) }
 
         viewModel.selectExportSource(other.path)
+        assertEquals(listOf(other.path), viewModel.selectedZipFiles, "the selection has to have changed")
         viewModel.acceptAndAwait()
 
         assertTrue(other.exists(), "other.zip was deleted without ever being offered")
+        assertFalse(File(outDir, "2024-01-02_bbb-main.jpg").exists(), "only the listed ZIPs were agreed to")
+        assertTrue(File(outDir, "2024-01-01_aaa-main.jpg").isFile)
         assertFalse(offered.exists(), "the ZIP that was offered is imported and deleted")
         viewModel.dispose()
     }
@@ -321,6 +329,7 @@ class LowSpaceImportTest {
         val viewModel = offeredPart1 { selectExportSource(offered.path) }
 
         viewModel.selectExportSource(history.path)
+        assertEquals(ImportMode.Legacy, viewModel.importMode, "the selection has to have changed")
         viewModel.acceptAndAwait()
 
         assertFalse(offered.exists())

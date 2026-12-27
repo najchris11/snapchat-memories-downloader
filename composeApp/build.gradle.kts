@@ -116,9 +116,7 @@ kotlin {
         val desktopMain by getting {
             dependsOn(jvmSharedMain)
             dependencies {
-                implementation(compose.preview)
                 implementation(compose.desktop.currentOs)
-                implementation(compose.foundation)
                 implementation("io.ktor:ktor-client-cio:3.5.0")
                 implementation("net.iakovlev:timeshape:2026b.29")
             }
@@ -153,7 +151,6 @@ android {
     }
     sourceSets["main"].manifest.srcFile("src/androidMain/AndroidManifest.xml")
     sourceSets["main"].res.srcDirs("src/androidMain/res")
-    sourceSets["main"].resources.srcDirs("src/commonMain/resources")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

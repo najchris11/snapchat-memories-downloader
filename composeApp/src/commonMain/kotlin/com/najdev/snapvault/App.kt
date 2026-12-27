@@ -133,6 +133,48 @@ fun App(
                     // sidebar but the screens drop their fixed-width secondary panels, since
                     // 1000–1200dp cannot afford a 220dp sidebar and a 280dp inspector at once.
                     val windowSize = getActiveWindowSize(maxWidth, layoutOverride)
+                    // Built once and placed by whichever root is showing, so the phone and
+                    // desktop layouts cannot wire the same screen differently.
+                    val screenContent: @Composable () -> Unit = {
+                        when (currentScreen) {
+                            Screen.Dashboard -> DashboardScreen(
+                                viewModel = dashboardViewModel,
+                                onNavigateToSettings = { currentScreen = Screen.Settings },
+                                hasExifTool = hasExifTool,
+                                hasFFmpeg = hasFFmpeg,
+                                windowSize = windowSize,
+                            )
+                            Screen.Library -> LibraryScreen(
+                                downloadFolder = dashboardViewModel.downloadFolder,
+                                onOpenFolder = dashboardViewModel::pickOutputFolder,
+                                folderChangeable = dashboardViewModel.outputFolderChangeable,
+                                windowSize = windowSize,
+                                favoriteOverrides = dashboardViewModel.favoriteOverrides,
+                                onToggleFavorite = { item, favorited ->
+                                    dashboardViewModel.setFavorite(item.id, favorited)
+                                },
+                                onFavoritesScanned = dashboardViewModel::reconcileFavorites,
+                            )
+                            Screen.Settings -> SettingsScreen(
+                                hasExifTool = hasExifTool,
+                                hasFFmpeg = hasFFmpeg,
+                                onVerifyDependencies = onVerifyDependencies,
+                                downloadFolder = dashboardViewModel.downloadFolder,
+                                onResetIndex = { scope.launch { dashboardViewModel.resetVaultIndex() } },
+                                onEditOutputPath = { dashboardViewModel.pickOutputFolder() },
+                                outputFolderChangeable = dashboardViewModel.outputFolderChangeable,
+                                resetOutcome = dashboardViewModel.lastIndexReset,
+                                themeMode = themeMode,
+                                onThemeModeChange = { themeMode = it; saveThemeModePreference(it) },
+                                layoutOverride = layoutOverride,
+                                onLayoutOverrideChange = { layoutOverride = it; saveLayoutOverride(it) },
+                                // Replaying never clears the completed flag, so it is a one-off
+                                // view rather than a re-arm of first launch.
+                                onShowOnboarding = { showOnboarding = true },
+                            )
+                        }
+                    }
+
                     if (showOnboarding) {
                         // Inside BoxWithConstraints rather than over the whole window, so the
                         // top bar's close and minimize controls stay reachable — a takeover
@@ -145,23 +187,11 @@ fun App(
                             windowSize = windowSize,
                         )
                     } else if (windowSize == WindowSize.Compact) {
-                        PhoneRoot(
-                            // One copy of "which screen am I on", owned here. Both roots
-                            // used to hold their own, so crossing the width boundary — or
-                            // switching the Layout setting, which lives *in* Settings —
-                            // silently dropped you back on Dashboard.
-                            currentScreen = currentScreen,
-                            onNavigate = { currentScreen = it },
-                            dashboardViewModel = dashboardViewModel,
-                            hasExifTool = hasExifTool,
-                            hasFFmpeg = hasFFmpeg,
-                            onVerifyDependencies = onVerifyDependencies,
-                            themeMode = themeMode,
-                            onThemeModeChange = { themeMode = it; saveThemeModePreference(it) },
-                            layoutOverride = layoutOverride,
-                            onLayoutOverrideChange = { layoutOverride = it; saveLayoutOverride(it) },
-                            onShowOnboarding = { showOnboarding = true },
-                        )
+                        // One copy of "which screen am I on", owned here. Both roots used to
+                        // hold their own, so crossing the width boundary — or switching the
+                        // Layout setting, which lives *in* Settings — silently dropped you back
+                        // on Dashboard.
+                        PhoneRoot(currentScreen, onNavigate = { currentScreen = it }, content = screenContent)
                     } else {
                         Row(modifier = Modifier.fillMaxSize()) {
                             AppSidebar(
@@ -170,46 +200,7 @@ fun App(
                                 currentStep = dashboardViewModel.currentStep,
                                 onNavigate = { currentScreen = it },
                             )
-
-                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                when (currentScreen) {
-                                    Screen.Dashboard -> DashboardScreen(
-                                        viewModel = dashboardViewModel,
-                                        onNavigateToSettings = { currentScreen = Screen.Settings },
-                                        hasExifTool = hasExifTool,
-                                        hasFFmpeg = hasFFmpeg,
-                                        windowSize = windowSize,
-                                    )
-                                    Screen.Library -> LibraryScreen(
-                                        downloadFolder = dashboardViewModel.downloadFolder,
-                                        onOpenFolder = dashboardViewModel::pickOutputFolder,
-                                        folderChangeable = dashboardViewModel.outputFolderChangeable,
-                                        windowSize = windowSize,
-                                        favoriteOverrides = dashboardViewModel.favoriteOverrides,
-                                        onToggleFavorite = { item, favorited ->
-                                            dashboardViewModel.setFavorite(item.id, favorited)
-                                        },
-                                        onFavoritesScanned = dashboardViewModel::reconcileFavorites,
-                                    )
-                                    Screen.Settings -> SettingsScreen(
-                                        hasExifTool = hasExifTool,
-                                        hasFFmpeg = hasFFmpeg,
-                                        onVerifyDependencies = onVerifyDependencies,
-                                        downloadFolder = dashboardViewModel.downloadFolder,
-                                        onResetIndex = { scope.launch { dashboardViewModel.resetVaultIndex() } },
-                                        onEditOutputPath = { dashboardViewModel.pickOutputFolder() },
-                                        outputFolderChangeable = dashboardViewModel.outputFolderChangeable,
-                                        resetOutcome = dashboardViewModel.lastIndexReset,
-                                        themeMode = themeMode,
-                                        onThemeModeChange = { themeMode = it; saveThemeModePreference(it) },
-                                        layoutOverride = layoutOverride,
-                                        onLayoutOverrideChange = { layoutOverride = it; saveLayoutOverride(it) },
-                                        // Replaying never clears the completed flag, so it is
-                                        // a one-off view rather than a re-arm of first launch.
-                                        onShowOnboarding = { showOnboarding = true },
-                                    )
-                                }
-                            }
+                            Box(modifier = Modifier.weight(1f).fillMaxHeight()) { screenContent() }
                         }
                     }
                 }

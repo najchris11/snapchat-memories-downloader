@@ -44,13 +44,6 @@ fun mayDeleteOriginals(status: OverlayCombineStatus, deleteRequested: Boolean): 
 private fun metadataCarriedFromWarnings(warnings: List<String>): Boolean =
     warnings.none { METADATA_NOT_CARRIED_MARKER in it }
 
-/** A combined file must keep its sources when their metadata did not carry across. */
-fun mayDeleteOriginalsWithMetadata(
-    status: OverlayCombineStatus,
-    deleteRequested: Boolean,
-    warnings: List<String>,
-): Boolean = mayDeleteOriginals(status, deleteRequested) && metadataCarriedFromWarnings(warnings)
-
 /**
  * Why a pair will not be attempted, or null if it should be combined.
  *

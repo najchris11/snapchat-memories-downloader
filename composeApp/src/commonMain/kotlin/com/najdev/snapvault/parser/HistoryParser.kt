@@ -26,8 +26,8 @@ object HistoryParser {
     private fun nullIfZero(lat: Double?, lon: Double?): Pair<Double?, Double?> =
         if (lat == 0.0 && lon == 0.0) null to null else lat to lon
 
-    //META legacy HTML parse: extracts download URLs, dateStr ("YYYY-MM-DD HH:MM:SS UTC"), and GPS from memories_history.html
-    //META GPS extracted from table row cells matching "Latitude, Longitude: X, Y" pattern
+    // Reads download URLs, dateStr ("YYYY-MM-DD HH:MM:SS UTC") and GPS from memories_history.html.
+    // GPS comes from table cells matching "Latitude, Longitude: X, Y".
     fun parse(htmlContent: String): List<MemoryItem> {
         val doc = Ksoup.parse(htmlContent)
 
@@ -111,8 +111,7 @@ object HistoryParser {
         }
     }
 
-    //META legacy JSON parse: extracts download URLs, dateStr, and GPS from memories_history.json ("Saved Media" array)
-    //META 0.0,0.0 (Snapchat's "no location" sentinel) is nulled out via nullIfZero, same as the HTML parse path
+    // The same fields from memories_history.json's "Saved Media" array.
     fun parseJson(jsonContent: String): List<MemoryItem> {
         return runCatching {
             val root = Json.parseToJsonElement(jsonContent).jsonObject

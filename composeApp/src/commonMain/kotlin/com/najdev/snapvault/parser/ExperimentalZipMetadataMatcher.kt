@@ -1,5 +1,6 @@
 package com.najdev.snapvault.parser
 
+import com.najdev.snapvault.daysFromCivil
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -220,17 +221,4 @@ private fun parseEpochSecondUtc(dateStr: String): Long? {
     val g = m.groupValues
     return daysFromCivil(g[1].toInt(), g[2].toInt(), g[3].toInt()) * 86400L +
         g[4].toInt() * 3600L + g[5].toInt() * 60L + g[6].toInt()
-}
-
-// Howard Hinnant's public-domain days-since-epoch algorithm for the proleptic Gregorian
-// calendar (http://howardhinnant.github.io/date_algorithms.html#days_from_civil). Used
-// instead of a datetime library so this stays dependency-free in commonMain.
-private fun daysFromCivil(year: Int, month: Int, day: Int): Long {
-    val y = if (month <= 2) year - 1 else year
-    val era = (if (y >= 0) y else y - 399) / 400
-    val yoe = (y - era * 400).toLong() // [0, 399]
-    val mp = (month + 9) % 12 // [0, 11]
-    val doy = (153 * mp + 2) / 5 + day - 1 // [0, 365]
-    val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy // [0, 146096]
-    return era * 146097L + doe - 719468L
 }

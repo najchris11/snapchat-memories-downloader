@@ -9,9 +9,6 @@ interface PlatformPickers {
     fun pickExportFiles(onResult: (List<String>) -> Unit) =
         pickExportFile { onResult(listOfNotNull(it)) }
     fun pickHtmlFile(onResult: (String?) -> Unit)
-    fun pickFolder(onResult: (String?) -> Unit) {
-        pickOutputFolder(onResult)
-    }
     fun pickOutputFolder(onResult: (String?) -> Unit)
     fun pickZipFolder(onResult: (String?) -> Unit)
     fun pickMultipleZips(onResult: (List<String>) -> Unit)

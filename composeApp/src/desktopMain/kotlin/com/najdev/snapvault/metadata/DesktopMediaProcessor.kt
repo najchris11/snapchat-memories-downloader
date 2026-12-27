@@ -27,6 +27,35 @@ internal fun gpsCoordinateArguments(extension: String, latitude: Double, longitu
     )
 }
 
+private fun videoDateArguments(exifDate: String): List<String> = listOf(
+    "-CreateDate=$exifDate", "-MediaCreateDate=$exifDate", "-TrackCreateDate=$exifDate", "-ModifyDate=$exifDate",
+)
+
+private val isoDate = Regex("""(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}):(\d{2}):(\d{2}))?""")
+private val dottedDate = Regex("""(\d{2})\.(\d{2})\.(\d{4})(?:\s+(\d{2}):(\d{2}):(\d{2}))?""")
+private val exifDateFormat = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")
+
+/** A date from an export, as exiftool wants it: "YYYY:MM:DD HH:MM:SS". */
+private class ExportDate(val exif: String) {
+    /** Best effort: a file system that refuses the time still has a correctly tagged file. */
+    fun stampModificationTime(file: File) {
+        try {
+            file.setLastModified(LocalDateTime.parse(exif, exifDateFormat).toInstant(ZoneOffset.UTC).toEpochMilli())
+        } catch (_: Exception) {}
+    }
+}
+
+/** Accepts "YYYY-MM-DD" or "DD.MM.YYYY", each with an optional time; a missing time is midnight. */
+private fun parseExportDate(text: String?): ExportDate? {
+    if (text == null) return null
+    fun exportDate(yearMonthDay: List<String>, time: List<String>) =
+        ExportDate(yearMonthDay.joinToString(":") + " " + time.joinToString(":") { it.ifEmpty { "00" } })
+
+    isoDate.find(text)?.groupValues?.let { return exportDate(it.slice(1..3), it.slice(4..6)) }
+    dottedDate.find(text)?.groupValues?.let { return exportDate(it.slice(1..3).reversed(), it.slice(4..6)) }
+    return null
+}
+
 class DesktopMediaProcessor(
     private val gpsExiftool: () -> String? = { BinaryExtractor.checkCommand("exiftool") },
     private val writeGpsTags: (List<String>) -> Int = { runCommand(it).exitCode },
@@ -113,57 +142,6 @@ class DesktopMediaProcessor(
         }
     } catch (_: Exception) { false }
 
-    //META date parsing: converts "YYYY-MM-DD HH:MM:SS" or "DD.MM.YYYY" → "YYYYMMDD_HHMMSS" for EXIF/filesystem
-    private fun parseDateToFilenamePrefix(dateStr: String?): String? {
-        if (dateStr == null) return null
-        val cleaned = dateStr.trim()
-        
-        // Format 1: YYYY-MM-DD HH:MM:SS (UTC or similar) or YYYY-MM-DD
-        val regex1 = Regex("""(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}):(\d{2}):(\d{2}))?""")
-        val match1 = regex1.find(cleaned)
-        if (match1 != null) {
-            val y = match1.groupValues[1]
-            val m = match1.groupValues[2]
-            val d = match1.groupValues[3]
-            val h = match1.groupValues[4].takeIf { it.isNotEmpty() } ?: "00"
-            val min = match1.groupValues[5].takeIf { it.isNotEmpty() } ?: "00"
-            val s = match1.groupValues[6].takeIf { it.isNotEmpty() } ?: "00"
-            return "${y}${m}${d}_${h}${min}${s}"
-        }
-        
-        // Format 2: DD.MM.YYYY HH:MM:SS or DD.MM.YYYY
-        val regex2 = Regex("""(\d{2})\.(\d{2})\.(\d{4})(?:\s+(\d{2}):(\d{2}):(\d{2}))?""")
-        val match2 = regex2.find(cleaned)
-        if (match2 != null) {
-            val d = match2.groupValues[1]
-            val m = match2.groupValues[2]
-            val y = match2.groupValues[3]
-            val h = match2.groupValues[4].takeIf { it.isNotEmpty() } ?: "00"
-            val min = match2.groupValues[5].takeIf { it.isNotEmpty() } ?: "00"
-            val s = match2.groupValues[6].takeIf { it.isNotEmpty() } ?: "00"
-            return "${y}${m}${d}_${h}${min}${s}"
-        }
-        
-        return null
-    }
-
-    //META date format: converts parsed prefix → "YYYY:MM:DD HH:MM:SS" as required by exiftool
-    private fun formatToExifDate(dateStr: String?): String? {
-        if (dateStr == null) return null
-        val prefix = parseDateToFilenamePrefix(dateStr) ?: return null
-        if (prefix.length >= 15) {
-            val y = prefix.substring(0, 4)
-            val m = prefix.substring(4, 6)
-            val d = prefix.substring(6, 8)
-            val h = prefix.substring(9, 11)
-            val min = prefix.substring(11, 13)
-            val s = prefix.substring(13, 15)
-            return "$y:$m:$d $h:$min:$s"
-        }
-        return null
-    }
-
-    //META GPS write: sets GPSLatitude/Longitude tags + optional DateTimeOriginal/CreateDate via exiftool; also stamps filesystem mtime
     override fun writeGpsMetadata(filePath: String, latitude: Double, longitude: Double, dateStr: String?): Boolean {
         val file = File(filePath)
         if (!file.exists()) return false
@@ -177,17 +155,14 @@ class DesktopMediaProcessor(
         )
         args += gpsCoordinateArguments(file.extension.lowercase(), latitude, longitude)
 
-        val exifDate = formatToExifDate(dateStr)
-        if (exifDate != null) {
+        val date = parseExportDate(dateStr)
+        if (date != null) {
             val ext = file.extension.lowercase()
             if (ext in SupportedMediaExtensions.IMAGE) {
                 val capture = gpsCaptureTime(dateStr, latitude, longitude)
-                args += imageDateArguments(capture?.exifLocalDateTime ?: exifDate, capture?.offset)
+                args += imageDateArguments(capture?.exifLocalDateTime ?: date.exif, capture?.offset)
             } else if (ext in SupportedMediaExtensions.VIDEO) {
-                args.add("-CreateDate=$exifDate")
-                args.add("-MediaCreateDate=$exifDate")
-                args.add("-TrackCreateDate=$exifDate")
-                args.add("-ModifyDate=$exifDate")
+                args += videoDateArguments(date.exif)
             }
         }
 
@@ -196,45 +171,28 @@ class DesktopMediaProcessor(
         return try {
             val exitCode = writeGpsTags(args)
 
-            // Apply system modification date fallback
-            if (exifDate != null) {
-                // Try setting file system modification time
-                val prefix = parseDateToFilenamePrefix(dateStr)
-                if (prefix != null && prefix.length >= 15) {
-                    try {
-                        val ldt = LocalDateTime.parse(prefix, DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
-                        file.setLastModified(ldt.toInstant(ZoneOffset.UTC).toEpochMilli())
-                    } catch (_: Exception) {}
-                }
-            }
-            
+            date?.stampModificationTime(file)
             exitCode == 0
         } catch (e: Exception) {
             false
         }
     }
 
-    //META single-file date write: writes DateTimeOriginal/CreateDate via exiftool; returns false for unrecognized extensions (heic, webp, mkv, aac, etc.)
     override fun writeDateMetadata(filePath: String, dateTimeUtc: String): Boolean {
         val file = File(filePath)
         if (!file.exists()) return false
 
         val path = BinaryExtractor.checkCommand("exiftool") ?: return false
 
-        val exifDate = formatToExifDate(dateTimeUtc) ?: run {
-            val dateOnly = Regex("""(\d{4})-(\d{2})-(\d{2})""").find(dateTimeUtc)
-            if (dateOnly != null) {
-                "${dateOnly.groupValues[1]}:${dateOnly.groupValues[2]}:${dateOnly.groupValues[3]} 00:00:00"
-            } else return false
-        }
+        val date = parseExportDate(dateTimeUtc) ?: return false
 
         val ext = file.extension.lowercase()
         val args = mutableListOf(path, "-overwrite_original", "-q")
 
         if (ext in SupportedMediaExtensions.IMAGE) {
-            args += imageDateArguments(exifDate)
+            args += imageDateArguments(date.exif)
         } else if (ext in SupportedMediaExtensions.VIDEO) {
-            args += listOf("-CreateDate=$exifDate", "-MediaCreateDate=$exifDate", "-TrackCreateDate=$exifDate", "-ModifyDate=$exifDate")
+            args += videoDateArguments(date.exif)
         } else {
             return false
         }
@@ -243,23 +201,14 @@ class DesktopMediaProcessor(
 
         return try {
             val exitCode = runCommand(args).exitCode
-            if (exitCode == 0) {
-                val prefix = parseDateToFilenamePrefix(dateTimeUtc)
-                if (prefix != null && prefix.length >= 15) {
-                    try {
-                        val ldt = LocalDateTime.parse(prefix, DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
-                        file.setLastModified(ldt.toInstant(ZoneOffset.UTC).toEpochMilli())
-                    } catch (_: Exception) {}
-                }
-            }
+            if (exitCode == 0) date.stampModificationTime(file)
             exitCode == 0
         } catch (e: Exception) {
             false
         }
     }
 
-    //META batch date write: groups files by extension (images vs videos), fires one exiftool per group; non-image/video files are silently skipped (count=0)
-    //META on batch failure falls back to per-file so we can pinpoint which file is the culprit
+    // One exiftool call for the images and one for the videos; other files are not counted.
     override fun writeDateMetadataBatch(
         filePaths: List<String>,
         dateOnly: String,
@@ -328,18 +277,13 @@ class DesktopMediaProcessor(
         var successCount = 0
 
         if (images.isNotEmpty()) {
-            val tagArgs = imageDateArguments(exifDate)
-            val succeeded = runGroup(images, tagArgs)
+            val succeeded = runGroup(images, imageDateArguments(exifDate))
             successCount += succeeded.size
             epochMs?.let { ms -> succeeded.forEach { File(it).setLastModified(ms) } }
         }
 
         if (videos.isNotEmpty()) {
-            val tagArgs = listOf(
-                "-CreateDate=$exifDate", "-MediaCreateDate=$exifDate",
-                "-TrackCreateDate=$exifDate", "-ModifyDate=$exifDate"
-            )
-            val succeeded = runGroup(videos, tagArgs)
+            val succeeded = runGroup(videos, videoDateArguments(exifDate))
             successCount += succeeded.size
             epochMs?.let { ms -> succeeded.forEach { File(it).setLastModified(ms) } }
         }

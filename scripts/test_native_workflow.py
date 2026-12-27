@@ -32,6 +32,21 @@ class NativeWorkflowTest(unittest.TestCase):
         self.assertNotIn("android-instrumented", required)
         self.assertNotIn("ios-simulator", required)
 
+    # setup-gradle does not save ~/.konan, so both macOS jobs downloaded the Kotlin/Native
+    # toolchain and recompiled every dependency's native cache on each run. They must share
+    # one key, because PR runs of this workflow restore what check.yml saved on main.
+    def test_both_macos_jobs_share_the_kotlin_native_cache(self):
+        steps = []
+        for source in (REQUIRED.read_text(), self.source):
+            match = re.search(
+                r"uses: actions/cache@v\d+\n(        with:\n(?:          .*\n)+)", source
+            )
+            self.assertIsNotNone(match, "missing Kotlin/Native cache step")
+            self.assertLess(match.start(), source.index("./gradlew :composeApp:", source.index("macos-latest")))
+            steps.append(match.group(1))
+        self.assertEqual(steps[0], steps[1])
+        self.assertIn("~/.konan", steps[0])
+
     def test_the_simulator_is_chosen_rather_than_assumed(self):
         self.assertIn('--device "${{ steps.sim.outputs.udid }}"', self.source)
 

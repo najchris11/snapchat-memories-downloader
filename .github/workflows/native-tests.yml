@@ -85,6 +85,17 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
+      # setup-gradle does not cover ~/.konan. It holds the Kotlin/Native toolchain and the
+      # compiled cache of every dependency, which the first link otherwise rebuilds. Keep this
+      # step identical in check.yml and native-tests.yml so they share one entry.
+      - name: Cache Kotlin/Native toolchain and dependency caches
+        uses: actions/cache@v5
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.gradle.kts') }}-${{ hashFiles('composeApp/build.gradle.kts') }}
+          restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.gradle.kts') }}-
+
       # The Kotlin test task otherwise asks for a fixed default device name that a runner
       # image may not have. Pick any available iPhone simulator instead.
       - name: Pick an iPhone simulator

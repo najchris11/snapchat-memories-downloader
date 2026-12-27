@@ -15,6 +15,10 @@ on:
       - 'docs/**'
       - '.gitignore'
       - 'LICENSE'
+  # Keeps the build caches alive. PR runs can only read caches saved on main, and GitHub
+  # evicts any unused for seven days; main is pushed weeks apart, so PRs always started cold.
+  schedule:
+    - cron: '17 6 */5 * *'
   workflow_dispatch:
 
 permissions:
@@ -58,7 +62,9 @@ jobs:
     needs: changes
     # A failed detector must fail the required jobs, rather than letting skipped jobs
     # satisfy branch protection. Only a successful, explicit docs-only decision skips.
-    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.build != 'false') }}
+    # !cancelled() rather than always(): always() also ignores cancellation, so a superseded
+    # run kept building and the new push waited for it.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.build != 'false') }}
     runs-on: ubuntu-latest
     steps:
       - name: Check change detection
@@ -106,7 +112,7 @@ jobs:
   # sdkmanager exits 1 before Gradle runs at all.
   android:
     needs: changes
-    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.build != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.build != 'false') }}
     runs-on: ubuntu-latest
     steps:
       - name: Check change detection
@@ -134,7 +140,7 @@ jobs:
   # so Swift, the Xcode build phase and the generated launch plist are checked too.
   ios:
     needs: changes
-    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.build != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.build != 'false') }}
     runs-on: macos-latest
     steps:
       - name: Check change detection
@@ -153,6 +159,17 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
+
+      # setup-gradle does not cover ~/.konan. It holds the Kotlin/Native toolchain and the
+      # compiled cache of every dependency, which the first link otherwise rebuilds. Keep this
+      # step identical in check.yml and native-tests.yml so they share one entry.
+      - name: Cache Kotlin/Native toolchain and dependency caches
+        uses: actions/cache@v5
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.gradle.kts') }}-${{ hashFiles('composeApp/build.gradle.kts') }}
+          restore-keys: |
+            konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('build.gradle.kts') }}-
 
       # Link, not just compile. Compiling produces a klib and never shells out to xcrun,
       # so it passes even when the Apple toolchain is unusable; linking the framework is

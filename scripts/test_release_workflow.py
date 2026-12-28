@@ -123,6 +123,52 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertNotIn("dist/RELEASE_NOTES", published)
         self.assertIn('RUNNER_TEMP', published)
 
+    def step(self, job_name, name):
+        steps = job(self.release, job_name).split("\n      - ")
+        return next(step for step in steps if step.startswith(f"name: {name}\n"))
+
+    # The credentials are optional only for dry runs. Any other condition here could publish
+    # an unsigned app that macOS refuses to open.
+    def test_real_releases_always_sign_macos_and_dry_runs_only_on_request(self):
+        build = job(self.release, "build")
+        condition = "startsWith(matrix.target, 'macos-') && (!inputs.dry_run || inputs.sign_macos)"
+        self.assertIn(f"SIGN_MACOS: ${{{{ {condition} }}}}", build)
+        self.assertIn(f"environment: ${{{{ {condition} && 'release-signing' || '' }}}}", build)
+        self.assertRegex(self.release, r"sign_macos:\n(?:.*\n){0,3}\s+default: false")
+        for name in ("Load the signing certificate", "Sign the bundled FFmpeg",
+                     "Sign and check the DMG", "Notarize the DMG"):
+            step = self.step("build", name)
+            self.assertIn("if: ${{ env.SIGN_MACOS == 'true' }}", step)
+            self.assertNotIn("continue-on-error", step)
+
+    def test_signing_steps_run_in_the_only_order_that_works(self):
+        build = job(self.release, "build")
+        order = [build.index(text) for text in (
+            ":composeApp:desktopTest", "keychain-create", "sign-tools",
+            "packageReleaseDistributionForCurrentOS", "sign-dmg", "macos_signing.py verify",
+            "keychain-delete", "macos_signing.py notarize", "- name: Name the installer",
+        )]
+        self.assertEqual(order, sorted(order))
+
+    def test_apple_secrets_reach_only_the_steps_that_use_them(self):
+        load = self.step("build", "Load the signing certificate")
+        notarize = self.step("build", "Notarize the DMG")
+        used = set(re.findall(r"secrets\.(\w+)", self.release)) - {"GITHUB_TOKEN"}
+        self.assertEqual(used, set(re.findall(r"secrets\.(\w+)", load + notarize)))
+        for name in used:
+            self.assertEqual(self.release.count(f"secrets.{name}"), 1, name)
+
+    def test_certificate_is_removed_and_log_kept_even_after_a_failure(self):
+        for name in ("Remove the signing certificate", "Keep Apple's notarization log"):
+            self.assertIn("always() && env.SIGN_MACOS == 'true'", self.step("build", name))
+
+    # The committed manifest has the upstream FFmpeg hashes, not those of the signed copies.
+    def test_published_manifest_comes_from_the_signed_builds(self):
+        published = job(self.release, "publish")
+        self.assertIn("macos_signing.py merge-manifest", published)
+        self.assertIn("pattern: signed-tools-*", published)
+        self.assertNotIn("cp composeApp/src/desktopMain/resources/bin/manifest.json", published)
+
 
 if __name__ == "__main__":
     unittest.main()

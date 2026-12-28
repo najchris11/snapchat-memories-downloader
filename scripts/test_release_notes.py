@@ -35,8 +35,9 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertIn("SnapVault-1.0.16-macos-x64.dmg", body)
         self.assertIn("SnapVault-1.0.16-windows-x64.msi", body)
         self.assertIn("SnapVault-1.0.16-linux-x64.deb", body)
-        self.assertIn("Privacy & Security", body)
-        self.assertIn("Open Anyway", body)
+        # release.yml cannot publish an unsigned Mac app, so the workaround must not return.
+        self.assertIn("signed and notarized", body)
+        self.assertNotIn("Open Anyway", body)
         self.assertIn("More info", body)
         self.assertIn("Run anyway", body)
         self.assertIn("ffmpeg", body)

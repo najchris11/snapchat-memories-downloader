@@ -123,6 +123,17 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertNotIn("dist/RELEASE_NOTES", published)
         self.assertIn('RUNNER_TEMP', published)
 
+    # This job has no JDK. It used to run every script test, so once one of them started Gradle
+    # (test_gradle_git_hooks) no release could get past it. check.yml runs the full set.
+    def test_prepare_runs_only_release_script_tests(self):
+        prepare = job(self.release, "prepare")
+        patterns = re.findall(r"discover -s scripts -p '([^']+)'", prepare)
+        self.assertEqual(patterns, ["test_release_*.py"])
+        for path in Path(__file__).parent.glob(patterns[0]):
+            if path.name != Path(__file__).name:
+                self.assertNotIn("gradlew", path.read_text(), path.name)
+        self.assertIn("-p 'test_*.py'", job(self.check, "desktop"))
+
     def step(self, job_name, name):
         steps = job(self.release, job_name).split("\n      - ")
         return next(step for step in steps if step.startswith(f"name: {name}\n"))

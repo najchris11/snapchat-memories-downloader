@@ -66,8 +66,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Test the release version script
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Test the release scripts
+        run: python3 -m unittest discover -s scripts -p 'test_release_*.py'
 
       # Refuses a version already released — e.g. a branch whose gradle.properties is behind
       # the latest tag — instead of re-tagging it or shipping a lower version.

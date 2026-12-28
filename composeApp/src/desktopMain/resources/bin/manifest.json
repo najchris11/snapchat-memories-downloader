@@ -95,7 +95,7 @@
       "tool": "exiftool",
       "version": "13.58",
       "archive": null,
-      "archiveNote": "built by scripts/prepare-runtime-linux.sh during each release, so it has no fixed archive hash; the script verifies the upstream download against upstreamSha256",
+      "archiveNote": "not committed separately: scripts/prepare-runtime-linux.sh copies darwin-arm64/exiftool.zip during each release, after checking its archiveSha256",
       "executable": "exiftool",
       "upstreamUrl": "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.58.tar.gz/download",
       "upstreamSha256": "c84fb6b613a480a638225d44979bf44cd2f91c92b79f4d2aa43773c89fa4199e",

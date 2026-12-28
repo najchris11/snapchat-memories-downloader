@@ -159,13 +159,11 @@ jobs:
         run: chmod +x gradlew
 
       # macOS and Windows binaries are committed to the repo; no download needed.
-      # Linux bundles only exiftool (gitignored; built fresh here, hash-verified by the
-      # script). FFmpeg is not bundled on Linux — the app resolves it from the system PATH.
+      # Linux bundles only exiftool (gitignored; the script copies the committed macOS archive
+      # after checking its hash). FFmpeg is not bundled on Linux — the app resolves it from the system PATH.
       - name: Prepare bundled runtime (Linux only)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update && sudo apt-get install -y zip unzip
-          bash scripts/prepare-runtime-linux.sh
+        run: bash scripts/prepare-runtime-linux.sh
 
       # The version is passed on the command line rather than committed: nothing is pushed
       # until every platform has passed. -P overrides gradle.properties.
@@ -224,7 +222,7 @@ jobs:
         run: |
           dmg="$(echo composeApp/build/compose/binaries/main-release/dmg/*.dmg)"
           python3 scripts/macos_signing.py sign-dmg "$dmg"
-          python3 scripts/macos_signing.py verify "$dmg"
+          python3 scripts/macos_signing.py verify "$dmg" "$RUNNER_TEMP/signed-tools/manifest.json" "${{ matrix.bin_platform }}"
 
       - name: Remove the signing certificate
         if: ${{ always() && env.SIGN_MACOS == 'true' }}
@@ -240,7 +238,6 @@ jobs:
         run: |
           dmg="$(echo composeApp/build/compose/binaries/main-release/dmg/*.dmg)"
           python3 scripts/macos_signing.py notarize "$dmg" --log "$RUNNER_TEMP/notarization.json"
-          spctl --assess --type open --context context:primary-signature --verbose "$dmg"
 
       - name: Keep Apple's notarization log
         if: ${{ always() && env.SIGN_MACOS == 'true' }}

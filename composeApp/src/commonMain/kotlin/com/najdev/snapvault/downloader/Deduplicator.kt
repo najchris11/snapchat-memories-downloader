@@ -6,7 +6,6 @@ import com.najdev.snapvault.metadata.SupportedMediaExtensions
 import okio.FileSystem
 import okio.HashingSource
 import okio.Path
-import okio.Path.Companion.toPath
 import okio.blackholeSink
 import okio.buffer
 import okio.use
@@ -124,17 +123,5 @@ class Deduplicator(
         }
 
         return results
-    }
-
-    suspend fun deduplicateAll(rootDirectory: String, dryRun: Boolean): List<DedupeResult> {
-        val rootPath = rootDirectory.toPath()
-        if (!fileSystem.exists(rootPath) || !fileSystem.metadata(rootPath).isDirectory) return emptyList()
-
-        val subfolders = fileSystem.list(rootPath).filter { fileSystem.metadata(it).isDirectory }
-        val allResults = mutableListOf<DedupeResult>()
-        for (folder in subfolders) {
-            allResults.addAll(deduplicateFolder(folder, dryRun))
-        }
-        return allResults
     }
 }

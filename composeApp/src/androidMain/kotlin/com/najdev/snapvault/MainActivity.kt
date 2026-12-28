@@ -21,9 +21,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val pickers = rememberPlatformPickers()
             val mediaProcessor = remember { AndroidMediaProcessor() }
-            // Was NoOpZipPipelineRunner: the app could pick an export and then silently do
-            // nothing with it. The runner shares desktop's extraction and composites
-            // overlays with android.graphics.
+            // Shares desktop's extraction and composites overlays with android.graphics.
             val zipPipelineRunner = remember(mediaProcessor) { AndroidZipPipelineRunner(mediaProcessor) }
             App(
                 pickers = pickers,

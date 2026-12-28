@@ -119,16 +119,11 @@ fun SidebarNavItem(
     iconActive: ImageVector,
     iconInactive: ImageVector,
     active: Boolean,
-    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val bgColor by animateColorAsState(if (active && enabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+    val bgColor by animateColorAsState(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
     val contentColor by animateColorAsState(
-        when {
-            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-            active -> MaterialTheme.colorScheme.onSurface
-            else -> MaterialTheme.colorScheme.onSurfaceVariant
-        }
+        if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     )
 
     Row(
@@ -138,7 +133,6 @@ fun SidebarNavItem(
             .background(bgColor)
             .selectable(
                 selected = active,
-                enabled = enabled,
                 role = Role.Tab,
                 onClick = onClick,
             ),
@@ -157,9 +151,9 @@ fun SidebarNavItem(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
-                imageVector = if (active && enabled) iconActive else iconInactive,
+                imageVector = if (active) iconActive else iconInactive,
                 contentDescription = null,
-                tint = if (active && enabled) MaterialTheme.colorScheme.primary else contentColor,
+                tint = if (active) MaterialTheme.colorScheme.primary else contentColor,
                 modifier = Modifier.size(18.dp)
             )
             Text(

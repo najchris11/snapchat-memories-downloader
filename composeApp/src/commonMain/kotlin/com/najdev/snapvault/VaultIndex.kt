@@ -145,9 +145,7 @@ object VaultIndex {
     private fun readForMutation(fileSystem: FileSystem, folder: String): Map<String, FileMeta> {
         val target = path(folder)
         if (!fileSystem.exists(target)) return emptyMap()
-        return runCatching {
-            json.decodeFromString<Map<String, FileMeta>>(fileSystem.read(target) { readUtf8() })
-        }.getOrElse { throw VaultIndexUnreadableException(FILE_NAME, it) }
+        return decode(fileSystem, target).getOrElse { throw VaultIndexUnreadableException(FILE_NAME, it) }
     }
 
     /**
@@ -235,8 +233,7 @@ object VaultIndex {
      * Re-reads under the lock rather than trusting the copy a run loaded at its start: a
      * favorite toggled while the run was in flight exists only on disk, and would otherwise
      * be overwritten by the run's own final write.
-     */
-    /*
+     *
      * [carryFavorites] maps a source file to a file derived from it, and [remove] names entries
      * for files that no longer exist. Both exist for the combine step, which writes a new file
      * under a new name and then deletes its sources: without them the combined file lost its

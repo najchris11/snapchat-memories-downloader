@@ -11,10 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -43,6 +40,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
@@ -62,6 +60,7 @@ import com.najdev.snapvault.revealInFileManager
 import com.najdev.snapvault.supportsFileManager
 import com.najdev.snapvault.ioDispatcher
 import com.najdev.snapvault.scanMediaFiles
+import com.najdev.snapvault.ui.components.SegmentedChoice
 import com.najdev.snapvault.ui.theme.MediaColors
 import com.najdev.snapvault.ui.theme.SnapVaultColors
 import kotlinx.coroutines.withContext
@@ -312,7 +311,7 @@ internal fun LibraryHeaderActions(
 
 @Composable
 private fun InspectorAction(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     onClick: () -> Unit,
     tint: Color? = null,
@@ -972,7 +971,7 @@ internal fun LibraryStatChips(
 
 @Composable
 fun StatChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     tint: Color
 ) {
@@ -992,7 +991,7 @@ fun StatChip(
 
 @Composable
 fun MetadataRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     iconTint: Color,
     title: String,
     subtitle: String
@@ -1347,37 +1346,14 @@ private fun LibraryFilterTabs(
     onSelect: (MediaFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest, RoundedCornerShape(8.dp))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-            .padding(3.dp)
-    ) {
-        MediaFilter.entries.forEach { filter ->
-            val active = selected == filter
-            val label = filter.label()
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else Color.Transparent)
-                    .selectable(
-                        selected = active,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(filter) },
-                    )
-                    .minimumInteractiveComponentSize()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
+    SegmentedChoice(
+        options = MediaFilter.entries,
+        selected = selected,
+        label = { it.label() },
+        onSelect = onSelect,
+        modifier = modifier,
+        selectedWeight = FontWeight.SemiBold,
+    )
 }
 
 @Composable

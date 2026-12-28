@@ -4,6 +4,7 @@ import cnames.structs.CGImage
 import cnames.structs.__CFDictionary
 import cnames.structs.__CFString
 import cnames.structs.__CFURL
+import com.najdev.snapvault.daysFromCivil
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.reinterpret
@@ -132,11 +133,6 @@ class IosMediaProcessor : MediaProcessor {
         }
         return writeImageMetadata(filePath) { properties -> applyExifDate(properties, dateTimeUtc) }
     }
-
-    // The ZIP runner uses the suspend AVFoundation exporter directly so cancellation can
-    // cancel and drain the native session before staging cleanup. This synchronous legacy
-    // interface cannot safely wait for an asynchronous export on the UI thread.
-    override fun combineVideoWithOverlay(videoPath: String, overlayPath: String, outputPath: String): Boolean = false
 
     /**
      * Composites [overlayPath] onto [mainPath] with CoreGraphics, writing [outputPath].
@@ -384,17 +380,6 @@ class IosMediaProcessor : MediaProcessor {
         val g = dateRegex.find(cleaned)?.groupValues?.drop(1)?.map { it.toInt() } ?: return null
         val days = daysFromCivil(g[0], g[1], g[2])
         return (days * 86400L + g[3] * 3600L + g[4] * 60L + g[5]).toDouble()
-    }
-
-    // Howard Hinnant's days_from_civil: proleptic-Gregorian days since 1970-01-01 (UTC).
-    private fun daysFromCivil(y: Int, m: Int, d: Int): Long {
-        val yy = (if (m <= 2) y - 1 else y).toLong()
-        val era = (if (yy >= 0) yy else yy - 399) / 400
-        val yoe = yy - era * 400
-        val mp = (m + 9) % 12
-        val doy = (153L * mp + 2) / 5 + d - 1
-        val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
-        return era * 146097L + doe - 719468L
     }
 
     private fun isVideo(filePath: String): Boolean =

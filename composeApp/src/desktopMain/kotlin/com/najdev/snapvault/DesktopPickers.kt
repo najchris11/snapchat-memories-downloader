@@ -111,10 +111,6 @@ class DesktopPickers internal constructor(
         onResult(result)
     }
 
-    override fun pickFolder(onResult: (String?) -> Unit) {
-        pickOutputFolder(onResult)
-    }
-
     override fun pickOutputFolder(onResult: (String?) -> Unit) {
         pickFolderInternal(titles.outputFolder, onResult)
     }

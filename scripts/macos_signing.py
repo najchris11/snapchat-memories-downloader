@@ -31,7 +31,7 @@ THIN_MAGICS = (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe")
 FAT_MAGIC = b"\xca\xfe\xba\xbe"
 MH_EXECUTE = 2
 IDENTITY = re.compile(r'"(Developer ID Application: (.+) \(([A-Z0-9]+)\))"')
-STAPLE_ATTEMPTS = 5
+ATTEMPTS = 5
 # Sample input for ExifTool's own test suite, never run. It is a Mac library built with an SDK
 # older than the notary service accepts, so signing it would not be enough.
 OMITTED = {"exiftool-dist/t/images/EXE.dylib"}
@@ -42,7 +42,11 @@ class SigningError(Exception):
 
 
 def run_command(args):
-    return subprocess.run([str(arg) for arg in args], capture_output=True, text=True)
+    # hdiutil pages the license inside our DMG and then asks to accept it.
+    return subprocess.run(
+        [str(arg) for arg in args], capture_output=True, text=True,
+        input="Y\n", env={**os.environ, "PAGER": "cat"},
+    )
 
 
 def checked(run, args):
@@ -52,6 +56,17 @@ def checked(run, args):
         name = " ".join(str(arg) for arg in args[:3 if args[0] == "xcrun" else 2])
         raise SigningError(f"{name} failed: {(result.stderr or result.stdout).strip()}")
     return result
+
+
+def retried(run, args, sleep):
+    """For Apple's servers, which publish a log or ticket slightly after accepting a build."""
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            return checked(run, args)
+        except SigningError:
+            if attempt == ATTEMPTS:
+                raise
+            sleep(15 * attempt)
 
 
 def required(env, *names):
@@ -273,13 +288,31 @@ def verify_app(app, team, run=run_command):
     return len(locations)
 
 
-def verify_dmg(dmg, team, run=run_command):
+def verify_packaged_tools(app, manifest, platform):
+    """Check that the archives inside the app are the ones the manifest describes."""
+    expected = {
+        f"bin/{entry['archive']}": entry["archiveSha256"]
+        for entry in json.loads(Path(manifest).read_text())["bundles"]
+        if entry["platform"] == platform and entry.get("archive")
+    }
+    packaged = {}
+    for path in Path(app).rglob("*.jar"):
+        with zipfile.ZipFile(path) as jar:
+            for name in expected.keys() & set(jar.namelist()):
+                packaged[name] = sha256(jar.read(name))
+    wrong = [name for name, digest in expected.items() if packaged.get(name) != digest]
+    if wrong or not expected:
+        raise SigningError(f"packaged tools do not match the manifest: {', '.join(wrong) or platform}")
+
+
+def verify_dmg(dmg, manifest, platform, team, run=run_command):
     with tempfile.TemporaryDirectory() as mount:
-        checked(run, ["hdiutil", "attach", "-quiet", "-nobrowse", "-readonly", "-mountpoint", mount, dmg])
+        checked(run, ["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, dmg])
         try:
             apps = list(Path(mount).glob("*.app"))
             if len(apps) != 1:
                 raise SigningError(f"expected one app in {dmg}, found {len(apps)}")
+            verify_packaged_tools(apps[0], manifest, platform)
             return verify_app(apps[0], team, run)
         finally:
             run(["hdiutil", "detach", "-quiet", mount])
@@ -299,24 +332,28 @@ def notarize(dmg, log, env, run=run_command, sleep=time.sleep):
             submission = {}
         if not submission.get("id"):
             raise SigningError(f"notarytool submit failed: {(result.stderr or result.stdout).strip()}")
-        # The status alone never says which file was refused, so keep the log either way.
-        saved = run(["xcrun", "notarytool", "log", submission["id"], *auth, log])
-        if saved.returncode != 0:
-            print(f"::warning::could not fetch the notarization log: {saved.stderr.strip()}")
-    if submission.get("status") != "Accepted":
+        print(f"notarization submission {submission['id']}: {submission.get('status', 'unknown')}")
+        # The status alone never says which file was refused, so fetch the log either way.
+        log_error = None
+        try:
+            retried(run, ["xcrun", "notarytool", "log", submission["id"], *auth, log], sleep)
+        except SigningError as error:
+            log_error = error
+    if result.returncode != 0 or submission.get("status") != "Accepted":
         details = Path(log).read_text() if Path(log).exists() else ""
         raise SigningError(
             f"notarization {submission['id']} ended as {submission.get('status', 'unknown')}\n{details}"
         )
-    for attempt in range(1, STAPLE_ATTEMPTS + 1):
-        try:
-            checked(run, ["xcrun", "stapler", "staple", dmg])
-            break
-        except SigningError:
-            if attempt == STAPLE_ATTEMPTS:
-                raise
-            sleep(15 * attempt)
+    # An accepted build can still carry warnings, and they are only in the log.
+    if log_error:
+        raise log_error
+    retried(run, ["xcrun", "stapler", "staple", dmg], sleep)
     checked(run, ["xcrun", "stapler", "validate", dmg])
+    # The exit status is also zero when Gatekeeper is switched off, so read the reason.
+    assessed = checked(run, ["spctl", "--assess", "--type", "open", "--context",
+                             "context:primary-signature", "--verbose", dmg])
+    if "source=Notarized Developer ID" not in assessed.stdout + assessed.stderr:
+        raise SigningError("Gatekeeper does not report the DMG as notarized")
     print("notarized and stapled")
 
 
@@ -329,7 +366,9 @@ def main(argv=None):
     tools.add_argument("bin_dir")
     tools.add_argument("platform")
     commands.add_parser("sign-dmg").add_argument("dmg")
-    commands.add_parser("verify").add_argument("dmg")
+    verify = commands.add_parser("verify")
+    for name in ("dmg", "manifest", "platform"):
+        verify.add_argument(name)
     submit = commands.add_parser("notarize")
     submit.add_argument("dmg")
     submit.add_argument("--log", required=True)
@@ -352,7 +391,7 @@ def main(argv=None):
             identity, keychain = required(env, "MACOS_SIGN_IDENTITY", "MACOS_SIGN_KEYCHAIN")
             codesign(args.dmg, identity, keychain, run_command)
         elif args.command == "verify":
-            verify_dmg(args.dmg, *required(env, "MACOS_SIGN_TEAM"))
+            verify_dmg(args.dmg, args.manifest, args.platform, *required(env, "MACOS_SIGN_TEAM"))
         elif args.command == "notarize":
             notarize(args.dmg, args.log, env)
         else:

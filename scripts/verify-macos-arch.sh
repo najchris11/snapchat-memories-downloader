@@ -18,7 +18,8 @@ trap cleanup EXIT
 
 if [[ "$TARGET" == *.dmg ]]; then
   MOUNT="$(mktemp -d)"
-  hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MOUNT" "$TARGET"
+  # The DMG carries the license, which hdiutil pages and then asks to accept.
+  PAGER="cat" hdiutil attach -nobrowse -readonly -mountpoint "$MOUNT" "$TARGET" <<< "Y" >/dev/null
   APP="$(find "$MOUNT" -maxdepth 1 -name '*.app' | head -n 1)"
 else
   APP="$TARGET"

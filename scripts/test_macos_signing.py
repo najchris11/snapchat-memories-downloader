@@ -5,11 +5,13 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 import macos_signing as signing
@@ -60,6 +62,7 @@ class FakeMac:
         )
         self.details_for = {}
         self.submission = {"id": "sub-1", "status": "Accepted"}
+        self.assessment = "app.dmg: accepted\nsource=Notarized Developer ID\n"
         self.fail = {}
         self.seen_files = {}
 
@@ -87,6 +90,8 @@ class FakeMac:
             err = self.details_for.get(Path(args[-1]).name, self.details)
         elif "submit" in args:
             out = json.dumps(self.submission)
+        elif args[0] == "spctl":
+            err = self.assessment
         elif "log" in args:
             Path(args[-1]).write_text('{"issues": []}')
         return subprocess.CompletedProcess(args, 0, out, err)
@@ -366,6 +371,68 @@ class VerifyAppTest(SigningTest):
             self.verify()
 
 
+class PackagedToolsTest(SigningTest):
+    def setUp(self):
+        super().setUp()
+        self.archive = zip_bytes({"ffmpeg": macho()})
+        self.app = self.root / "SnapVault.app"
+        self.app.mkdir()
+        self.manifest = self.root / "manifest.json"
+        self.manifest.write_text(json.dumps({"bundles": [
+            {"platform": "darwin-arm64", "archive": "darwin-arm64/ffmpeg.zip", "archiveSha256": sha256(self.archive)},
+            {"platform": "darwin-x64", "archive": "darwin-x64/ffmpeg.zip", "archiveSha256": "unused"},
+        ]}))
+
+    def verify(self, archive, platform="darwin-arm64"):
+        (self.app / "app.jar").write_bytes(zip_bytes({"bin/darwin-arm64/ffmpeg.zip": archive}))
+        signing.verify_packaged_tools(self.app, self.manifest, platform)
+
+    def test_packaged_archive_must_be_the_one_in_the_manifest(self):
+        self.verify(self.archive)
+        with self.assertRaisesRegex(signing.SigningError, "darwin-arm64/ffmpeg.zip"):
+            self.verify(zip_bytes({"ffmpeg": macho(payload=b"older, also signed")}))
+
+    def test_missing_archive_is_refused(self):
+        with self.assertRaisesRegex(signing.SigningError, "darwin-x64/ffmpeg.zip"):
+            self.verify(self.archive, "darwin-x64")
+
+
+class LicensedDmgTest(SigningTest):
+    """The DMG embeds the license, so hdiutil will not mount it until someone answers Y."""
+
+    def setUp(self):
+        super().setUp()
+        tools = self.root / "tools"
+        tools.mkdir()
+        self.tool(tools / "hdiutil", '''
+            [ "$1" = attach ] || exit 0
+            [ "$PAGER" = cat ] && read -r answer && [ "$answer" = Y ] || { echo "attach canceled" >&2; exit 1; }
+            while [ "$1" != -mountpoint ]; do shift; done
+            mkdir -p "$2/SnapVault.app/Contents/MacOS" "$2/SnapVault.app/Contents/runtime/Contents/Home/lib/server"
+            touch "$2/SnapVault.app/Contents/MacOS/SnapVault" "$2/SnapVault.app/Contents/runtime/Contents/Home/lib/server/libjvm.dylib"''')
+        self.tool(tools / "lipo", "echo arm64")
+        patched = mock.patch.dict(os.environ, {"PATH": f"{tools}:{os.environ['PATH']}", "PAGER": "less"})
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def tool(self, path, script):
+        path.write_text("#!/bin/bash\n" + script)
+        path.chmod(0o755)
+
+    def test_architecture_check_mounts_it(self):
+        script = Path(signing.__file__).parent / "verify-macos-arch.sh"
+        result = subprocess.run(
+            ["bash", script, "app.dmg", "arm64"], stdin=subprocess.DEVNULL, capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_signature_check_mounts_it(self):
+        with self.assertRaisesRegex(signing.SigningError, "packaged tools do not match"):
+            manifest = self.root / "manifest.json"
+            manifest.write_text('{"bundles": []}')
+            signing.verify_dmg("app.dmg", manifest, "darwin-arm64", "TEAM123456")
+
+
 class NotarizeTest(SigningTest):
     def setUp(self):
         super().setUp()
@@ -384,7 +451,7 @@ class NotarizeTest(SigningTest):
         self.notarize()
         self.assertTrue(self.mac.matching("submit", "--wait", "--timeout"))
         self.assertTrue(self.mac.matching("staple", "app.dmg"))
-        self.assertEqual(self.mac.commands[-1], ["xcrun", "stapler", "validate", "app.dmg"])
+        self.assertTrue(self.mac.matching("stapler", "validate", "app.dmg"))
         self.assertTrue(self.log.exists())
         path, content, mode = self.mac.seen_files["--key"]
         self.assertEqual((content, mode), (b"key bytes", 0o600))
@@ -402,6 +469,34 @@ class NotarizeTest(SigningTest):
         with self.assertRaisesRegex(signing.SigningError, "notarytool submit"):
             self.notarize()
         self.assertFalse(self.mac.seen_files["--key"][0].exists())
+
+    # An ID and "Accepted" were once enough, even when the tool itself reported failure.
+    def test_failed_submission_is_refused_even_if_it_printed_accepted(self):
+        def run(args):
+            result = self.mac(args)
+            if "submit" in args:
+                result.returncode = 1
+            return result
+
+        with self.assertRaisesRegex(signing.SigningError, "sub-1"):
+            signing.notarize("app.dmg", self.log, self.env, run, self.pauses.append)
+        self.assertFalse(self.mac.matching("stapler"))
+
+    def test_accepted_build_without_its_log_is_refused(self):
+        self.mac.fail["notarytool log"] = 2
+        self.notarize()
+        self.mac.commands.clear()
+        self.mac.fail["notarytool log"] = 99
+        with self.assertRaisesRegex(signing.SigningError, "notarytool log"):
+            self.notarize()
+        self.assertFalse(self.mac.matching("stapler"))
+        self.assertIn("sub-1", self.output.getvalue())
+
+    # With Gatekeeper off, spctl accepts everything and still exits zero.
+    def test_gatekeeper_must_say_the_dmg_is_notarized(self):
+        self.mac.assessment = "app.dmg: accepted\noverride=security disabled\n"
+        with self.assertRaisesRegex(signing.SigningError, "Gatekeeper"):
+            self.notarize()
 
     def test_missing_secret_is_refused_by_name(self):
         for name in list(self.env):

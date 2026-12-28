@@ -95,7 +95,7 @@ class OverlayCombiner(
         val channel = Channel<CombineResult>(Channel.UNLIMITED)
         val semaphore = Semaphore(workerCount)
         // needsDateFallback is the subset of successful pairs whose combined output still has
-        // no real capture timestamp after copyExif/TagsFromFile ran — see BUG-01: this batch
+        // no real capture timestamp after copyMetadata ran — see BUG-01: this batch
         // used to run unconditionally and clobber the precise time the metadata phase had
         // already propagated onto every combined file with "$dateOnly 00:00:00".
         val needsDateFallback = mutableListOf<OverlayPair>()
@@ -142,10 +142,9 @@ class OverlayCombiner(
             channel.close()
         }
 
-        //META fallback date write: only for combined outputs that came out of the copy step
-        //META above with no real capture timestamp (metadata phase was off, or never matched
-        //META a timestamp for this file) — groups those by the YYYY-MM-DD prefix in the
-        //META filename, same as the ZIP pipeline's date-only path.
+        // Fallback date write: only for combined outputs that came out of the copy step above
+        // with no real capture timestamp (metadata phase was off, or never matched a timestamp
+        // for this file). Grouped by the file name's YYYY-MM-DD prefix.
         if (needsDateFallback.isNotEmpty()) {
             val dateGroups = needsDateFallback
                 .groupBy { it.mainFile.name.substringBefore('_').takeIf { d -> d.length == 10 } }
@@ -249,7 +248,7 @@ class OverlayCombiner(
             // copy succeeds. Videos and images share this gate — a video encoder reporting
             // success only means FFmpeg exited 0, not that metadata carried across.
             var metadataMissing = false
-            when (runInterruptible { copyExif(pair.mainFile.absolutePath, staged.absolutePath) }) {
+            when (runInterruptible { copyMetadata(pair.mainFile.absolutePath, staged.absolutePath) }) {
                 MetadataCopy.Copied -> {}
                 MetadataCopy.Failed -> {
                     metadataMissing = true
@@ -370,14 +369,6 @@ class OverlayCombiner(
         } catch (_: Exception) { "unreadable" }
     }
 
-    // Returns whether the copy actually succeeded — callers use this to decide whether the
-    // combined output needs a fallback date stamp (see combineAll). Drains stdout/stderr
-    // before waiting on the process, matching the guard already applied to every other
-    // exiftool invocation in the codebase (the pipe otherwise fills and waitFor() blocks
-    // forever on verbose output).
-    private fun copyExif(sourcePath: String, destPath: String): MetadataCopy =
-        copyMetadata(sourcePath, destPath)
-
     private fun restoreModificationTime(source: File, output: File): String? {
         val filenameDate = runCatching { LocalDate.parse(source.name.substringBefore('_')) }.getOrNull()
             ?: return null
@@ -391,9 +382,8 @@ class OverlayCombiner(
         else "could not set modification time for ${source.name}"
     }
 
-    // A combined output already has a real capture timestamp when copyExif (images) or the
-    // TagsFromFile copy inside combineVideoWithOverlay (videos) propagated one from the
-    // -main file's own metadata. Read it back by content rather than trusting the copy step's
+    // A combined output already has a real capture timestamp when copyMetadata propagated
+    // one from the -main file's own metadata. Read it back by content rather than trusting the copy step's
     // exit code alone — the copy can "succeed" while copying zero useful tags (metadata phase
     // was disabled, or never matched a timestamp for this file), which must still fall back to
     // combineAll's date-only batch below.

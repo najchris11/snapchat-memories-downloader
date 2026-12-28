@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -52,6 +53,7 @@ import com.najdev.snapvault.platformMediaCapabilities
 import com.najdev.snapvault.ui.theme.LogColors
 import com.najdev.snapvault.ui.theme.SnapVaultColors
 import com.najdev.snapvault.ui.components.LowSpaceOfferDialog
+import com.najdev.snapvault.ui.components.SectionCard
 import com.najdev.snapvault.viewmodel.DashboardViewModel
 import com.najdev.snapvault.viewmodel.formatBytes
 import com.najdev.snapvault.viewmodel.PipelineOptions
@@ -212,7 +214,7 @@ private fun DashboardControls(
     }
 
     // Source & Destination card
-    ControlCard {
+    SectionCard {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             SectionLabel(
                 icon = Icons.Outlined.FolderOpen,
@@ -302,7 +304,7 @@ private fun DashboardControls(
     }
 
     // Pipeline options card
-    ControlCard {
+    SectionCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth()
@@ -502,167 +504,169 @@ private fun DashboardStatus(
             modifier = (if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
                 .padding(20.dp)
         ) {
-    // The four-circle stepper needs roughly 270dp (4 x 30dp circles, 3 x 36dp dividers, plus
-    // labels). Below that it squashes, so compact gets a single-line equivalent instead.
-    if (compact) {
-        CompactStepper(currentStep = viewModel.currentStep, hasWarnings = viewModel.hasWarnings, importMode = viewModel.importMode)
-    } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            StepItem(1, stringResource(Res.string.dash_step_setup), viewModel.currentStep == 0, viewModel.currentStep > 0, Icons.Outlined.Edit)
-            StepperDivider(viewModel.currentStep > 0)
-            StepItem(2, stringResource(stepTwoLabel(viewModel.importMode)), viewModel.currentStep == 1, viewModel.currentStep > 1, Icons.Outlined.CloudSync)
-            StepperDivider(viewModel.currentStep > 1)
-            StepItem(3, stringResource(Res.string.dash_step_processing), viewModel.currentStep == 2, viewModel.currentStep > 2, Icons.Outlined.AutoFixHigh)
-            StepperDivider(viewModel.currentStep > 2)
-            StepItem(4, stringResource(Res.string.dash_step_complete), viewModel.currentStep == 3, viewModel.currentStep > 3, Icons.Outlined.TaskAlt, warning = viewModel.hasWarnings)
-        }
-    }
+            // The four-circle stepper needs roughly 270dp (4 x 30dp circles, 3 x 36dp dividers, plus
+            // labels). Below that it squashes, so compact gets a single-line equivalent instead.
+            if (compact) {
+                CompactStepper(currentStep = viewModel.currentStep, hasWarnings = viewModel.hasWarnings, importMode = viewModel.importMode)
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StepItem(1, stringResource(Res.string.dash_step_setup), viewModel.currentStep == 0, viewModel.currentStep > 0, Icons.Outlined.Edit)
+                    StepperDivider(viewModel.currentStep > 0)
+                    StepItem(2, stringResource(stepTwoLabel(viewModel.importMode)), viewModel.currentStep == 1, viewModel.currentStep > 1, Icons.Outlined.CloudSync)
+                    StepperDivider(viewModel.currentStep > 1)
+                    StepItem(3, stringResource(Res.string.dash_step_processing), viewModel.currentStep == 2, viewModel.currentStep > 2, Icons.Outlined.AutoFixHigh)
+                    StepperDivider(viewModel.currentStep > 2)
+                    StepItem(4, stringResource(Res.string.dash_step_complete), viewModel.currentStep == 3, viewModel.currentStep > 3, Icons.Outlined.TaskAlt, warning = viewModel.hasWarnings)
+                }
+            }
 
-    // A weight() spacer needs a bounded height. In the compact layout this panel sits inside
-    // a verticalScroll, where height is infinite, so it gets fixed spacing instead.
-    if (compact) Spacer(Modifier.height(20.dp)) else Spacer(Modifier.weight(1f))
+            // A weight() spacer needs a bounded height. In the compact layout this panel sits inside
+            // a verticalScroll, where height is infinite, so it gets fixed spacing instead.
+            if (compact) Spacer(Modifier.height(20.dp)) else Spacer(Modifier.weight(1f))
 
-    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        PipelineProgressRing(
-            progress = viewModel.progress,
-            indeterminate = viewModel.indeterminate,
-        )
-    }
-
-    Spacer(Modifier.height(14.dp))
-
-    Text(
-        viewModel.progressText.ifEmpty { stringResource(Res.string.status_idle) },
-        style = MaterialTheme.typography.bodyMedium,
-        fontWeight = FontWeight.SemiBold,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth()
-    )
-
-    // A run can finish having reported failures. Without this the only signal is
-    // step 4's circle turning amber, which reads as a slightly different success.
-    AnimatedVisibility(visible = viewModel.hasWarnings) {
-        Box(modifier = Modifier.padding(top = 12.dp)) {
-            RunOutcomeBanner(
-                failureCount = viewModel.failureCount,
-                warningCount = viewModel.warningCount,
-                onViewLog = { logsExpanded = true },
-            )
-        }
-    }
-
-    Spacer(Modifier.height(10.dp))
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetricChip(viewModel.speedText)
-            MetricChip(viewModel.etaText)
-        }
-    }
-
-    if (compact) Spacer(Modifier.height(16.dp)) else Spacer(Modifier.weight(1f))
-
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Spacer(Modifier.height(10.dp))
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(6.dp))
-                .clickable(role = Role.Button) { logsExpanded = !logsExpanded }
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(
-                if (logsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(stringResource(Res.string.log_view_logs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (viewModel.logs.isNotEmpty() && !logsExpanded) {
-                Text(
-                    viewModel.logs.last(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                PipelineProgressRing(
+                    progress = viewModel.progress,
+                    indeterminate = viewModel.indeterminate,
                 )
             }
-        }
 
-        if (viewModel.logs.isNotEmpty()) {
-            TextButton(
-                onClick = {
-                    @Suppress("DEPRECATION")
-                    clipboardManager.setText(
-                        AnnotatedString(viewModel.supportLogText())
-                    )
-                    logsCopied = true
-                    logScope.launch {
-                        kotlinx.coroutines.delay(2000)
-                        logsCopied = false
-                    }
-                },
-                modifier = Modifier.heightIn(min = 32.dp).widthIn(min = 72.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp),
-            ) {
-                if (logsCopied) {
-                    Text(
-                        stringResource(Res.string.status_copied),
-                        maxLines = 1,
-                        softWrap = false,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SnapVaultColors.success,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                } else {
-                    Icon(
-                        Icons.Outlined.ContentCopy,
-                        contentDescription = stringResource(Res.string.btn_copy_logs),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(13.dp)
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                viewModel.progressText.ifEmpty { stringResource(Res.string.status_idle) },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // A run can finish having reported failures. Without this the only signal is
+            // step 4's circle turning amber, which reads as a slightly different success.
+            AnimatedVisibility(visible = viewModel.hasWarnings) {
+                Box(modifier = Modifier.padding(top = 12.dp)) {
+                    RunOutcomeBanner(
+                        failureCount = viewModel.failureCount,
+                        warningCount = viewModel.warningCount,
+                        onViewLog = { logsExpanded = true },
                     )
                 }
             }
-        }
-    }
 
-    AnimatedVisibility(visible = logsExpanded) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().height(200.dp).padding(top = 8.dp),
-            color = LogColors.surface,
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            SelectionContainer {
-                LazyColumn(
-                    state = logListState,
-                    modifier = Modifier.fillMaxSize().padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricChip(viewModel.speedText)
+                    MetricChip(viewModel.etaText)
+                }
+            }
+
+            if (compact) Spacer(Modifier.height(16.dp)) else Spacer(Modifier.weight(1f))
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(role = Role.Button) { logsExpanded = !logsExpanded }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(viewModel.logs) { log -> TerminalLogLine(log) }
-                    if (viewModel.isRunning) {
-                        item {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("$ ", color = LogColors.prompt, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                                Text("running_pipeline", color = LogColors.onSurface, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                                BlinkingCursor()
+                    Icon(
+                        if (logsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(stringResource(Res.string.log_view_logs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (viewModel.logs.isNotEmpty() && !logsExpanded) {
+                        Text(
+                            viewModel.logs.last(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (viewModel.logs.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            @Suppress("DEPRECATION")
+                            clipboardManager.setText(
+                                AnnotatedString(viewModel.supportLogText())
+                            )
+                            logsCopied = true
+                            logScope.launch {
+                                kotlinx.coroutines.delay(2000)
+                                logsCopied = false
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 32.dp).widthIn(min = 72.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        if (logsCopied) {
+                            Text(
+                                stringResource(Res.string.status_copied),
+                                maxLines = 1,
+                                softWrap = false,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SnapVaultColors.success,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        } else {
+                            Icon(
+                                Icons.Outlined.ContentCopy,
+                                contentDescription = stringResource(Res.string.btn_copy_logs),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = logsExpanded) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().height(200.dp).padding(top = 8.dp),
+                    color = LogColors.surface,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    SelectionContainer {
+                        LazyColumn(
+                            state = logListState,
+                            modifier = Modifier.fillMaxSize().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            items(viewModel.logs) { log -> TerminalLogLine(log) }
+                            if (viewModel.isRunning) {
+                                item {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("$ ", color = LogColors.prompt, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                                        Text("running_pipeline", color = LogColors.onSurface, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                                        BlinkingCursor()
+                                    }
+                                }
                             }
                         }
                     }
@@ -670,17 +674,10 @@ private fun DashboardStatus(
             }
         }
     }
-        }
-    }
 }
 
 // ── Shared sub-components ────────────────────────────────────────────────────
 
-/**
- * Tinted advisory strip used for every inline Dashboard notice — the Android feature-gap
- * banner, a missing-dependency warning, and a finished run that reported failures — so all
- * three read as the same kind of message rather than three bespoke layouts.
- */
 /**
  * The headline for a run that finished with something to report.
  *
@@ -706,9 +703,14 @@ internal fun RunOutcomeBanner(failureCount: Int, warningCount: Int, onViewLog: (
     )
 }
 
+/**
+ * Tinted advisory strip used for every inline Dashboard notice — the Android feature-gap
+ * banner, a missing-dependency warning, and a finished run that reported failures — so all
+ * three read as the same kind of message rather than three bespoke layouts.
+ */
 @Composable
 fun InlineBanner(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     accent: Color,
     title: String,
     body: String? = null,
@@ -769,7 +771,7 @@ private fun MetricChip(text: String) {
 }
 
 @Composable
-fun SectionLabel(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
+fun SectionLabel(icon: ImageVector, text: String) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -780,20 +782,8 @@ fun SectionLabel(icon: androidx.compose.ui.graphics.vector.ImageVector, text: St
 }
 
 @Composable
-fun ControlCard(content: @Composable () -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Box(modifier = Modifier.padding(20.dp)) { content() }
-    }
-}
-
-@Composable
 fun FilePickerBox(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     onClick: () -> Unit,
     isSelected: Boolean,
@@ -839,7 +829,7 @@ fun FilePickerBox(
 
 @Composable
 fun PipelineItem(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     checked: Boolean,
     // For an option whose label cannot carry its own caveat. The dry-run switch needs one:
@@ -906,37 +896,36 @@ fun BlinkingCursor() {
     Box(Modifier.padding(start = 3.dp).width(7.dp).height(14.dp).alpha(alpha).background(MaterialTheme.colorScheme.primary))
 }
 
+// How each log prefix is drawn. Anything else, such as [DEBUG], is shown as written.
+private enum class LogTag(val prefix: String, val label: String, val color: Color) {
+    Info("[INFO]", "INFO", LogColors.info),
+    Success("[SUCCESS]", "SUCCESS", LogColors.success),
+    Error("[ERROR]", "ERROR", LogColors.error),
+    Warn("[WARN]", "WARN", LogColors.warning),
+    Downloaded("[DOWNLOADED]", "DL", LogColors.success),
+    Skipped("[SKIPPED]", "SKIP", LogColors.muted),
+    Deduped("[DELETED DUPES]", "DEDUPE", LogColors.success),
+}
+
 @Composable
 fun TerminalLogLine(log: String) {
-    val (tag, content) = when {
-        log.contains("[INFO]") -> "INFO" to log.replace("[INFO]", "").trim()
-        log.contains("[SUCCESS]") -> "SUCCESS" to log.replace("[SUCCESS]", "").trim()
-        log.contains("[ERROR]") -> "ERROR" to log.replace("[ERROR]", "").trim()
-        log.contains("[WARN]") -> "WARN" to log.replace("[WARN]", "").trim()
-        log.contains("[DOWNLOADED]") -> "DL" to log.replace("[DOWNLOADED]", "").trim()
-        log.contains("[SKIPPED]") -> "SKIP" to log.replace("[SKIPPED]", "").trim()
-        log.contains("[DELETED DUPES]") -> "DEDUPE" to log.replace("[DELETED DUPES]", "").trim()
-        log.contains("[METADATA]") -> "META" to log.replace("[METADATA]", "").trim()
-        else -> "" to log
-    }
+    val tag = LogTag.entries.firstOrNull { it.prefix in log }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (tag.isNotEmpty()) {
+        if (tag != null) {
             Text(
-                text = "[$tag]",
-                color = when (tag) {
-                    "SUCCESS", "DL", "DEDUPE" -> LogColors.success
-                    "ERROR" -> LogColors.error
-                    "WARN" -> LogColors.warning
-                    "META" -> LogColors.info
-                    "SKIP" -> LogColors.muted
-                    else -> LogColors.info
-                },
+                text = "[${tag.label}]",
+                color = tag.color,
                 fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold
             )
         }
-        Text(text = content, color = LogColors.onSurface, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
+        Text(
+            text = if (tag != null) log.replace(tag.prefix, "").trim() else log,
+            color = LogColors.onSurface,
+            fontFamily = FontFamily.Monospace,
+            style = MaterialTheme.typography.labelSmall,
+        )
     }
 }
 
@@ -1010,7 +999,7 @@ fun StepItem(
     label: String,
     active: Boolean,
     complete: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     warning: Boolean = false,
 ) {
     val state = stepStateDescription(step, active, complete, warning)

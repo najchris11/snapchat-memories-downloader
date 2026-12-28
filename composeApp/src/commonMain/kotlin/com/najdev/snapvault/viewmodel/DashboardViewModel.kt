@@ -32,6 +32,12 @@ private class PipelineAbortException(message: String, cause: Throwable? = null) 
 
 internal const val CLOSE_SAVE_TIMEOUT_MS = 5_000L
 
+private const val NO_SPEED = "SPEED: --"
+private const val NO_ETA = "ETA: --"
+
+// How many items a debug build imports; see the footgun note in CLAUDE.md.
+private const val DEBUG_ITEM_LIMIT = 2500
+
 internal const val EXTRACTION_SPACE_RESERVE_BYTES = 1L * 1024 * 1024 * 1024
 
 // Only an explicit confirmation after a space refusal authorizes verified archive cleanup.
@@ -96,12 +102,12 @@ class DashboardViewModel(
     var progress by mutableStateOf(0f)
         private set
     var progressText by mutableStateOf("")
+        private set
     // Loaded when a run starts; the callbacks that move the progress line only fill in counts.
     private lateinit var progressStrings: ProgressText
+    var speedText by mutableStateOf(NO_SPEED)
         private set
-    var speedText by mutableStateOf("SPEED: --")
-        private set
-    var etaText by mutableStateOf("ETA: --")
+    var etaText by mutableStateOf(NO_ETA)
         private set
     var currentStep by mutableStateOf(0)
         private set
@@ -176,6 +182,16 @@ class DashboardViewModel(
 
     private var favoriteGeneration = 0L
 
+    // Guards every read-modify-write of favoriteOverrides, pendingFavorites and
+    // favoriteGeneration. They are written from two threads — setFavorite and
+    // reconcileFavorites on the UI thread, settleFavorite on the writer coroutine — and each
+    // write is a new map built from a read. Unlocked, the writer could pass its generation
+    // check, a press could then record a newer generation, and the writer's
+    // `pendingFavorites - id` would delete it: the newer press was never pending, so its own
+    // failure was ignored and its heart stayed lit over a save that never happened. Snapshot
+    // state makes each read and each write safe, not the pair.
+    private val favoritesLock = SyncLock()
+
     private data class FavoriteIntent(
         val itemId: String,
         val favorited: Boolean,
@@ -236,8 +252,8 @@ class DashboardViewModel(
      * A superseded intent must not clear the pending flag, revert the override, or report a
      * failure: all three belong to the press the user made last, not to one already overtaken.
      */
-    private fun settleFavorite(intent: FavoriteIntent, outcome: Result<Unit>) {
-        if (pendingFavorites[intent.itemId] != intent.generation) return
+    private fun settleFavorite(intent: FavoriteIntent, outcome: Result<Unit>): Unit = favoritesLock.withLock {
+        if (pendingFavorites[intent.itemId] != intent.generation) return@withLock
 
         // Settle the outcome before clearing pending, not after: "no longer pending" is what
         // everything else treats as "this write is finished", and clearing it first exposes a
@@ -263,14 +279,14 @@ class DashboardViewModel(
      * re-run rebuilds it, so a heart left lit over a write that never landed is the worst
      * outcome available here — the user has no way to tell, and no other copy.
      */
-    fun setFavorite(itemId: String, favorited: Boolean) {
+    fun setFavorite(itemId: String, favorited: Boolean): Unit = favoritesLock.withLock {
         favoriteOverrides = favoriteOverrides + (itemId to favorited)
 
         val folder = downloadFolder
         if (folder == null) {
             // Nothing to write to, so do not show a heart that claims otherwise.
             favoriteOverrides = favoriteOverrides - itemId
-            return
+            return@withLock
         }
 
         val generation = ++favoriteGeneration
@@ -287,9 +303,11 @@ class DashboardViewModel(
      * write has not landed yet, so the scan cannot have seen it.
      */
     fun reconcileFavorites(scannedIds: Collection<String>) {
-        if (favoriteOverrides.isEmpty()) return
         val seen = scannedIds.toSet()
-        favoriteOverrides = favoriteOverrides.filterKeys { it in pendingFavorites || it !in seen }
+        favoritesLock.withLock {
+            if (favoriteOverrides.isEmpty()) return@withLock
+            favoriteOverrides = favoriteOverrides.filterKeys { it in pendingFavorites || it !in seen }
+        }
     }
 
     // ── Picker actions ───────────────────────────────────────────────────────
@@ -343,7 +361,6 @@ class DashboardViewModel(
         null
     }
 
-    fun pickExportFile() = pickSingleExport(pickers::pickExportFile)
     fun pickExportFolder() = pickSingleExport(pickers::pickZipFolder)
 
     private fun pickSingleExport(pick: ((String?) -> Unit) -> Unit) {
@@ -417,6 +434,7 @@ class DashboardViewModel(
     }
 
     fun pickHtmlFile() = pickers.pickHtmlFile { it?.let { path -> htmlFile = path } }
+
     /**
      * Whether the output folder may change right now.
      *
@@ -532,8 +550,7 @@ class DashboardViewModel(
         logLock.withLock { logs.clear() }
         progress = 0f
         currentStep = 1
-        speedText = "SPEED: --"
-        etaText = "ETA: --"
+        clearThroughput()
         hasWarnings = false
         failureCount = 0
         warningCount = 0
@@ -586,8 +603,7 @@ class DashboardViewModel(
                 progress = 1.0f
                 indeterminate = false
                 currentStep = 4
-                speedText = "SPEED: --"
-                etaText = "ETA: --"
+                clearThroughput()
                 if (pipelineFailureCount > 0 || pipelineWarningCount > 0) {
                     hasWarnings = true
                     failureCount = pipelineFailureCount
@@ -600,29 +616,14 @@ class DashboardViewModel(
                 }
             } catch (e: CancellationException) {
                 log("[WARN] Run stopped.")
-                progressText = progressStrings.cancelled
-                progress = 0f
-                indeterminate = false
-                speedText = "SPEED: --"
-                etaText = "ETA: --"
-                currentStep = 0
+                showStopped(progressStrings.cancelled)
                 throw e
             } catch (e: PipelineAbortException) {
                 log("[ERROR] ${e.message}")
-                progressText = progressStrings.failed
-                progress = 0f
-                indeterminate = false
-                speedText = "SPEED: --"
-                etaText = "ETA: --"
-                currentStep = 0
+                showStopped(progressStrings.failed)
             } catch (e: Exception) {
                 log("[ERROR] Run failed: ${e.message}")
-                progressText = progressStrings.failed
-                progress = 0f
-                indeterminate = false
-                speedText = "SPEED: --"
-                etaText = "ETA: --"
-                currentStep = 0
+                showStopped(progressStrings.failed)
             } catch (e: Throwable) {
                 // Plain `catch (e: Exception)` above doesn't match JVM Errors (e.g.
                 // OutOfMemoryError) — those would otherwise skip every catch, propagate to
@@ -630,12 +631,7 @@ class DashboardViewModel(
                 // get silently printed to stderr while `finally` still reset the UI to idle.
                 // That read as the pipeline hanging then vanishing with zero log output.
                 log("[ERROR] Run crashed:${e::class.simpleName}: ${e.message}")
-                progressText = progressStrings.failed
-                progress = 0f
-                indeterminate = false
-                speedText = "SPEED: --"
-                etaText = "ETA: --"
-                currentStep = 0
+                showStopped(progressStrings.failed)
             } finally {
                 // Runs only after all pipeline children have finished cancelling — the
                 // Start button must not re-enable while ffmpeg/exiftool work is in flight.
@@ -648,6 +644,35 @@ class DashboardViewModel(
             }
         }
         syncJob = thisJob
+    }
+
+    /** Returns the status panel to its start, with [message] saying why the run did not finish. */
+    private fun showStopped(message: String) {
+        progressText = message
+        progress = 0f
+        indeterminate = false
+        clearThroughput()
+        currentStep = 0
+    }
+
+    private fun clearThroughput() {
+        speedText = NO_SPEED
+        etaText = NO_ETA
+    }
+
+    /** Moves the progress line for one phase, deriving speed and time left from recent items. */
+    private inner class PhaseProgress(private val unit: String = "files") {
+        private val throughput = ThroughputEstimator()
+
+        fun update(done: Int, total: Int, text: String) {
+            throughput.record(done)
+            progress = done.toFloat() / total.coerceAtLeast(1)
+            progressText = text
+            val rate = throughput.ratePerSec() ?: return
+            speedText = "${rate.toInt().coerceAtLeast(1)} $unit/s"
+            val secondsLeft = ((total - done).coerceAtLeast(0) / rate).toLong()
+            etaText = if (secondsLeft == 0L) "ETA: done" else "ETA: ${formatEta(secondsLeft)}"
+        }
     }
 
     fun stopSync() {
@@ -811,13 +836,6 @@ class DashboardViewModel(
         }
     }
 
-    private fun formatEta(seconds: Long): String = when {
-        seconds < 60 -> "${seconds}s"
-        seconds < 3600 -> "${seconds / 60}m ${seconds % 60}s"
-        else -> "${seconds / 3600}h ${(seconds % 3600) / 60}m"
-    }
-
-
     // ── D20: importing one archive at a time ─────────────────────────────────
 
     /**
@@ -843,7 +861,7 @@ class DashboardViewModel(
         for (archive in order) {
             val zipPath = archive.path
             val entries = itemsByZip[zipPath] ?: continue
-            val name = zipPath.substringAfterLast('/').substringAfterLast('\\')
+            val name = VaultIndex.keyOf(zipPath)
             currentCoroutineContext().ensureActive()
 
             // The preflight's figure was true when it was taken. Anything else on the machine
@@ -927,7 +945,7 @@ class DashboardViewModel(
             for (zipPath in zipFiles) {
                 val history = runCatching { readZipEntryText(zipPath, "json/memories_history.json") }.getOrNull()
                     ?: continue
-                val name = zipPath.substringAfterLast('/').substringAfterLast('\\')
+                val name = VaultIndex.keyOf(zipPath)
                 runCatching {
                     val target = "$outDir/${ImportManifest.DIR_NAME}/history/$name.json".toPath()
                     fileSystem.createDirectories(target.parent!!)
@@ -944,7 +962,7 @@ class DashboardViewModel(
     /** The archive's export history, from the archive itself or from what was kept of it. */
     private fun readExportHistory(zipPath: String, outDir: String): String? {
         runCatching { readZipEntryText(zipPath, "json/memories_history.json") }.getOrNull()?.let { return it }
-        val name = zipPath.substringAfterLast('/').substringAfterLast('\\')
+        val name = VaultIndex.keyOf(zipPath)
         return runCatching {
             fileSystem.read("$outDir/${ImportManifest.DIR_NAME}/history/$name.json".toPath()) { readUtf8() }
         }.getOrNull()
@@ -1023,8 +1041,8 @@ class DashboardViewModel(
         }
 
         if (AppBuildConfig.IS_DEBUG) {
-            log("[DEBUG] Limiting to 2500 items (debug mode)")
-            var remaining = 2500
+            log("[DEBUG] Limiting to $DEBUG_ITEM_LIMIT items (debug mode)")
+            var remaining = DEBUG_ITEM_LIMIT
             val trimmed = mutableMapOf<String, List<HtmlMemoryEntry>>()
             for ((k, v) in itemsByZip) {
                 if (remaining <= 0) break
@@ -1081,7 +1099,7 @@ class DashboardViewModel(
             list.sumOf { entry -> if (entry.hasOverlay && entry.overlayFileName != null) 2 else 1 }
         }
         progressText = progressStrings.extractingFiles
-        val extractEta = EtaEstimator()
+        val phase = PhaseProgress()
 
         val onExtractProgress: (ExtractResult) -> Unit = { result ->
             if (result.error != null) {
@@ -1094,18 +1112,7 @@ class DashboardViewModel(
             }
             // Errors count toward completion — otherwise the bar stalls short of 100%.
             val done = extractedCount + skippedCount + extractErrorCount
-            extractEta.record(done)
-            progress = done.toFloat() / totalItems.coerceAtLeast(1)
-            progressText = progressStrings.extracting(done, totalItems)
-            val rate = extractEta.ratePerSec()
-            if (rate != null) {
-                speedText = "${rate.toInt().coerceAtLeast(1)} files/s"
-                etaText = when (val etaSec = extractEta.etaSeconds(totalItems, done)) {
-                    null -> "ETA: --"
-                    0L -> "ETA: done"
-                    else -> "ETA: ${formatEta(etaSec)}"
-                }
-            }
+            phase.update(done, totalItems, progressStrings.extracting(done, totalItems))
         }
 
         if (lowSpaceMode) {
@@ -1114,8 +1121,7 @@ class DashboardViewModel(
             zipPipelineRunner.extractAll(itemsByZip, outDir, workerCount, onExtractProgress)
         }
 
-        speedText = "SPEED: --"
-        etaText = "ETA: --"
+        clearThroughput()
         val extractSummary = buildString {
             append("[INFO] Extracted ${plural(Res.plurals.count_new_files, extractedCount)}, ${plural(Res.plurals.count_existing_files, skippedCount)}")
             if (extractErrorCount > 0) append(", ${plural(Res.plurals.count_errors, extractErrorCount)}")
@@ -1124,10 +1130,6 @@ class DashboardViewModel(
         log(extractSummary)
         pipelineFailureCount += extractErrorCount
         currentStep = 2
-
-        var pipelineCombinedCount = 0
-        var pipelineCombineSkipped = 0
-        var pipelineCombineErrors = 0
 
         if (runMetadata) {
             if (experimentalMetadataMatching) {
@@ -1170,36 +1172,24 @@ class DashboardViewModel(
         }
 
         val derived = CombineDerivatives()
-        if (runCombine) {
-            val (combined, skipped, errors) = runCombinePhase(outDir, downloadedMeta, derived, keepOriginals)
-            pipelineCombinedCount = combined
-            pipelineCombineSkipped = skipped
-            pipelineCombineErrors = errors
+        val combine = if (runCombine) {
+            runCombinePhase(outDir, downloadedMeta, derived, keepOriginals)
+        } else {
+            CombineCounts()
         }
 
         if (runDedupe) runDeduplication(outDir, dryRun)
 
-        runCatching {
-            // writeMerging, not write: the FileMeta(…) entries above are built from scratch by
-            // this run and carry `favorited = false`, and a favorite toggled *during* the run
-            // exists only on disk. Writing the run's own map would wipe both.
-            VaultIndex.writeMerging(fileSystem, outDir, downloadedMeta, derived.favoritesFrom, derived.goneSources)
-            log("[INFO] Library badges saved (${plural(Res.plurals.count_files, downloadedMeta.size)}).")
-        }.onFailure { e ->
-            // Every badge and favorite this run carried lives in that file; failing to save it
-            // is a failed step, not a footnote under "Run complete!" (D10).
-            log("[ERROR] Could not save the Library's badges: ${e.message}")
-            pipelineFailureCount++
-        }
+        saveLibraryIndex(outDir, downloadedMeta, derived)
 
         val summary = buildString {
             append("[SUCCESS] Done — ${plural(Res.plurals.count_memories, totalMemoryCount)}")
             append(", ${plural(Res.plurals.count_files, extractedCount + skippedCount)} on disk")
-            if (runCombine && pipelineCombinedCount > 0) {
-                append(", ${plural(Res.plurals.count_overlays, pipelineCombinedCount)} combined")
-                if (pipelineCombineSkipped > 0) append(" (${plural(Res.plurals.count_overlay_pairs, pipelineCombineSkipped)} skipped)")
+            if (combine.combined > 0) {
+                append(", ${plural(Res.plurals.count_overlays, combine.combined)} combined")
+                if (combine.skipped > 0) append(" (${plural(Res.plurals.count_overlay_pairs, combine.skipped)} skipped)")
             }
-            if (pipelineCombineErrors > 0) append(", ${plural(Res.plurals.count_combine_errors, pipelineCombineErrors)}")
+            if (combine.errors > 0) append(", ${plural(Res.plurals.count_combine_errors, combine.errors)}")
             append(".")
         }
         log(summary)
@@ -1229,9 +1219,9 @@ class DashboardViewModel(
         if (parsed.isEmpty() && isJson)
             log("[DEBUG] JSON parsed but 0 items — verify the file contains a 'Saved Media' array")
         if (parsed.isEmpty() && !isJson) log("[DEBUG] ${HistoryParser.diagnose(fileContent)}")
-        if (AppBuildConfig.IS_DEBUG) log("[DEBUG] Limiting to 2500 items (debug mode)")
+        if (AppBuildConfig.IS_DEBUG) log("[DEBUG] Limiting to $DEBUG_ITEM_LIMIT items (debug mode)")
 
-        val items = if (AppBuildConfig.IS_DEBUG) parsed.take(2500) else parsed
+        val items = if (AppBuildConfig.IS_DEBUG) parsed.take(DEBUG_ITEM_LIMIT) else parsed
         if (items.isEmpty()) throw PipelineAbortException("No items found. Use memories_history.json from your Snapchat export (accounts.snapchat.com/v2/download-my-data).")
 
         val downloadedMeta: MutableMap<String, FileMeta> = VaultIndex.read(fileSystem, outDir).toMutableMap()
@@ -1247,7 +1237,7 @@ class DashboardViewModel(
             var errorCount = 0
             var done = 0
             val totalCount = items.size
-            val dlEta = EtaEstimator()
+            val phase = PhaseProgress()
             val downloadingText = progressStrings.downloading(totalCount)
 
             try {
@@ -1255,22 +1245,9 @@ class DashboardViewModel(
                 // onProgress is serialized by DownloadEngine's single consumer coroutine.
                 val results = downloader.downloadAll(items, outDir, workerCount) { result ->
                     done++
-                    dlEta.record(done)
-                    progress = done.toFloat() / totalCount
-                    progressText = downloadingText(done, totalCount)
-                    val rate = dlEta.ratePerSec()
-                    if (rate != null) {
-                        speedText = "${rate.toInt().coerceAtLeast(1)} files/s"
-                        etaText = when (val etaSec = dlEta.etaSeconds(totalCount, done)) {
-                            null -> "ETA: --"
-                            0L -> "ETA: done"
-                            else -> "ETA: ${formatEta(etaSec)}"
-                        }
-                    }
-                    val name = result.item.downloadedPath?.let { path ->
-                        val lastSlash = path.lastIndexOfAny(charArrayOf('/', '\\'))
-                        if (lastSlash != -1) path.substring(lastSlash + 1) else path
-                    } ?: downloader.buildFilename(result.item, null)
+                    phase.update(done, totalCount, downloadingText(done, totalCount))
+                    val name = result.item.downloadedPath?.let(VaultIndex::keyOf)
+                        ?: downloader.buildFilename(result.item, null)
                     when {
                         result.status == "downloaded" -> {
                             downloadedCount++
@@ -1301,8 +1278,7 @@ class DashboardViewModel(
             } finally {
                 httpClient.close()
             }
-            speedText = "SPEED: --"
-            etaText = "ETA: --"
+            clearThroughput()
             log("[INFO] Downloads: ${plural(Res.plurals.count_new_files, downloadedCount)}, ${plural(Res.plurals.count_existing_files, skippedCount)}${if (errorCount > 0) ", ${plural(Res.plurals.count_errors, errorCount)}" else ""}.")
         }
 
@@ -1337,12 +1313,21 @@ class DashboardViewModel(
 
         if (runDedupe) runDeduplication(outDir, dryRun)
 
+        saveLibraryIndex(outDir, downloadedMeta, derived)
+    }
+
+    /** The last step of both pipelines: merges what this run learned into the Library's index. */
+    private suspend fun saveLibraryIndex(
+        outDir: String,
+        meta: Map<String, FileMeta>,
+        derived: CombineDerivatives,
+    ) {
         runCatching {
-            // writeMerging, not write: the FileMeta(…) entries above are built from scratch by
+            // writeMerging, not write: the FileMeta(…) entries are built from scratch by
             // this run and carry `favorited = false`, and a favorite toggled *during* the run
             // exists only on disk. Writing the run's own map would wipe both.
-            VaultIndex.writeMerging(fileSystem, outDir, downloadedMeta, derived.favoritesFrom, derived.goneSources)
-            log("[INFO] Library badges saved (${plural(Res.plurals.count_files, downloadedMeta.size)}).")
+            VaultIndex.writeMerging(fileSystem, outDir, meta, derived.favoritesFrom, derived.goneSources)
+            log("[INFO] Library badges saved (${plural(Res.plurals.count_files, meta.size)}).")
         }.onFailure { e ->
             // Every badge and favorite this run carried lives in that file; failing to save it
             // is a failed step, not a footnote under "Run complete!" (D10).
@@ -1365,62 +1350,50 @@ class DashboardViewModel(
         var metaCount = 0
         var metaDone = 0
         var metaFailCount = 0
-        val metaEta = EtaEstimator()
+        val phase = PhaseProgress()
 
         data class BatchResult(val tagged: Int, val entries: List<HtmlMemoryEntry>, val warnings: List<String>)
 
-        val metaChannel = Channel<BatchResult>(Channel.UNLIMITED)
-        val metaSemaphore = Semaphore(workerCount)
-
-        coroutineScope {
-            launch {
-                for (r in metaChannel) {
-                    r.warnings.forEach { log("[WARN] $it") }
-                    metaCount += r.tagged
-                    metaFailCount += (r.entries.size - r.tagged)
-                    r.entries.forEach { entry ->
-                        downloadedMeta[entry.fileName] = FileMeta(hasGps = false, hasOverlay = entry.hasOverlay)
-                    }
-                    metaDone += r.entries.size
-                    metaEta.record(metaDone)
-                    progress = metaDone.toFloat() / metaTotal.coerceAtLeast(1)
-                    progressText = progressStrings.metadata(metaDone, metaTotal)
-                    val rate = metaEta.ratePerSec()
-                    if (rate != null) {
-                        speedText = "${rate.toInt().coerceAtLeast(1)} files/s"
-                        etaText = when (val etaSec = metaEta.etaSeconds(metaTotal, metaDone)) {
-                            null -> "ETA: --"
-                            0L -> "ETA: done"
-                            else -> "ETA: ${formatEta(etaSec)}"
-                        }
-                    }
+        processInParallel(
+            byDate.entries,
+            workerCount,
+            process = { (date, entries) ->
+                val paths = entries.map { "$outDir/${it.fileName}" }
+                val warnings = mutableListOf<String>()
+                val tagged = runInterruptibleCompat {
+                    mediaProcessor.writeDateMetadataBatch(paths, date) { warnings.add(it) }
                 }
+                BatchResult(tagged, entries, warnings)
+            },
+        ) { r ->
+            r.warnings.forEach { log("[WARN] $it") }
+            metaCount += r.tagged
+            metaFailCount += (r.entries.size - r.tagged)
+            r.entries.forEach { entry ->
+                downloadedMeta[entry.fileName] = FileMeta(hasGps = false, hasOverlay = entry.hasOverlay)
             }
-
-            byDate.entries.map { (date, entries) ->
-                async(ioDispatcher) {
-                    currentCoroutineContext().ensureActive()
-                    metaSemaphore.withPermit {
-                        val paths = entries.map { "$outDir/${it.fileName}" }
-                        val warnings = mutableListOf<String>()
-                        val tagged = runInterruptibleCompat {
-                            mediaProcessor.writeDateMetadataBatch(paths, date) { msg ->
-                                warnings.add(msg)
-                            }
-                        }
-                        metaChannel.send(BatchResult(tagged, entries, warnings))
-                    }
-                }
-            }.awaitAll()
-
-            metaChannel.close()
+            metaDone += r.entries.size
+            phase.update(metaDone, metaTotal, progressStrings.metadata(metaDone, metaTotal))
         }
 
-        speedText = "SPEED: --"
-        etaText = "ETA: --"
+        clearThroughput()
         log("[INFO] Metadata: ${plural(Res.plurals.count_files, metaCount)} tagged${if (metaFailCount > 0) ", ${plural(Res.plurals.count_files, metaFailCount)} could not be tagged (see [WARN] lines above)" else ""}.")
         pipelineFailureCount += metaFailCount
     }
+
+    private enum class TagOutcome { Gps, Date, NoDate, MislabeledWebp, Failed }
+
+    /** Writes GPS and date in one call when both coordinates are known, otherwise the date alone. */
+    private suspend fun writeTags(path: String, dateStr: String?, latitude: Double?, longitude: Double?): TagOutcome =
+        runInterruptibleCompat {
+            when {
+                latitude != null && longitude != null ->
+                    if (mediaProcessor.writeGpsMetadata(path, latitude, longitude, dateStr)) TagOutcome.Gps else TagOutcome.Failed
+                dateStr != null ->
+                    if (mediaProcessor.writeDateMetadata(path, dateStr)) TagOutcome.Date else TagOutcome.Failed
+                else -> TagOutcome.NoDate
+            }
+        }
 
     // Snapchat sometimes stores overlay images as WebP but names them ".png"; exiftool
     // rejects them ("looks more like a RIFF") and the write fails. Checked by magic bytes,
@@ -1458,76 +1431,43 @@ class DashboardViewModel(
         val failSamples = mutableListOf<String>()
         val riffSkippedSamples = mutableListOf<String>()
         var done = 0
-        val metaEta = EtaEstimator()
+        val phase = PhaseProgress()
 
-        data class Result(val target: ZipMetadataTarget, val outcome: String)
-
-        val channel = Channel<Result>(Channel.UNLIMITED)
-        val semaphore = Semaphore(workerCount)
-
-        coroutineScope {
-            launch {
-                for (result in channel) {
-                    when (result.outcome) {
-                        "gps" -> {
-                            gpsCount++
-                            downloadedMeta[result.target.fileName] = FileMeta(hasGps = true, hasOverlay = result.target.hasOverlay, latitude = result.target.latitude, longitude = result.target.longitude)
-                        }
-                        "date" -> {
-                            dateCount++
-                            downloadedMeta[result.target.fileName] = FileMeta(hasGps = false, hasOverlay = result.target.hasOverlay)
-                        }
-                        "skipped_riff" -> {
-                            riffSkippedCount++
-                            if (riffSkippedSamples.size < 5) riffSkippedSamples.add(result.target.fileName)
-                        }
-                        else -> {
-                            failCount++
-                            if (failSamples.size < 5) failSamples.add(result.target.fileName)
-                        }
-                    }
-                    done++
-                    metaEta.record(done)
-                    progress = done.toFloat() / targets.size.coerceAtLeast(1)
-                    progressText = progressStrings.metadata(done, targets.size)
-                    val rate = metaEta.ratePerSec()
-                    if (rate != null) {
-                        speedText = "${rate.toInt().coerceAtLeast(1)} files/s"
-                        etaText = when (val etaSec = metaEta.etaSeconds(targets.size, done)) {
-                            null -> "ETA: --"
-                            0L -> "ETA: done"
-                            else -> "ETA: ${formatEta(etaSec)}"
-                        }
-                    }
+        processInParallel(
+            targets,
+            workerCount,
+            process = { target ->
+                val path = "$outDir/${target.fileName}"
+                target to if (isRiffMislabeledAsPng(path)) {
+                    TagOutcome.MislabeledWebp
+                } else {
+                    writeTags(path, target.dateStr, target.latitude, target.longitude)
+                }
+            },
+        ) { (target, outcome) ->
+            when (outcome) {
+                TagOutcome.Gps -> {
+                    gpsCount++
+                    downloadedMeta[target.fileName] = FileMeta(hasGps = true, hasOverlay = target.hasOverlay, latitude = target.latitude, longitude = target.longitude)
+                }
+                TagOutcome.Date -> {
+                    dateCount++
+                    downloadedMeta[target.fileName] = FileMeta(hasGps = false, hasOverlay = target.hasOverlay)
+                }
+                TagOutcome.MislabeledWebp -> {
+                    riffSkippedCount++
+                    if (riffSkippedSamples.size < 5) riffSkippedSamples.add(target.fileName)
+                }
+                TagOutcome.Failed, TagOutcome.NoDate -> {
+                    failCount++
+                    if (failSamples.size < 5) failSamples.add(target.fileName)
                 }
             }
-
-            targets.map { target ->
-                async(ioDispatcher) {
-                    currentCoroutineContext().ensureActive()
-                    semaphore.withPermit {
-                        val path = "$outDir/${target.fileName}"
-                        val outcome = if (isRiffMislabeledAsPng(path)) {
-                            "skipped_riff"
-                        } else {
-                            runInterruptibleCompat {
-                                if (target.latitude != null && target.longitude != null) {
-                                    if (mediaProcessor.writeGpsMetadata(path, target.latitude, target.longitude, target.dateStr)) "gps" else "fail"
-                                } else {
-                                    if (mediaProcessor.writeDateMetadata(path, target.dateStr)) "date" else "fail"
-                                }
-                            }
-                        }
-                        channel.send(Result(target, outcome))
-                    }
-                }
-            }.awaitAll()
-
-            channel.close()
+            done++
+            phase.update(done, targets.size, progressStrings.metadata(done, targets.size))
         }
 
-        speedText = "SPEED: --"
-        etaText = "ETA: --"
+        clearThroughput()
         if (riffSkippedCount > 0) {
             log(riffSkipLogLine(riffSkippedCount, riffSkippedSamples, combineRuns))
         }
@@ -1549,21 +1489,22 @@ class DashboardViewModel(
         val goneSources = mutableSetOf<String>()
     }
 
+    private data class CombineCounts(val combined: Int = 0, val skipped: Int = 0, val errors: Int = 0)
+
     // Shared by both pipelines: combines every -main/-overlay pair in outDir.
-    // Returns (combined, skipped, errors).
     private suspend fun runCombinePhase(
         outDir: String,
         meta: MutableMap<String, FileMeta>,
         derived: CombineDerivatives,
         keepOriginals: Boolean,
-    ): Triple<Int, Int, Int> {
+    ): CombineCounts {
         var combinedCount = 0
         var combineErrorCount = 0
         var combineSkippedCount = 0
         var combineDone = 0
         var combineTotal = 1
         var summaryLogged = false
-        val combineEta = EtaEstimator()
+        val phase = PhaseProgress(unit = "pairs")
         var combineEncoder: String? = null
         progress = 0f
         indeterminate = false
@@ -1627,8 +1568,7 @@ class DashboardViewModel(
                 progressText = progressStrings.taggingCombined
                 progress = 0f
                 indeterminate = true
-                speedText = "SPEED: --"
-                etaText = "ETA: --"
+                clearThroughput()
             }
         ) { result ->
             result.warnings.forEach { log("[WARN] $it") }
@@ -1655,21 +1595,9 @@ class DashboardViewModel(
                 }
             }
             combineDone++
-            combineEta.record(combineDone)
-            progress = combineDone.toFloat() / combineTotal
-            progressText = progressStrings.combining(combineDone, combineTotal)
-            val rate = combineEta.ratePerSec()
-            if (rate != null) {
-                speedText = "${rate.toInt().coerceAtLeast(1)} pairs/s"
-                etaText = when (val etaSec = combineEta.etaSeconds(combineTotal, combineDone)) {
-                    null -> "ETA: --"
-                    0L -> "ETA: done"
-                    else -> "ETA: ${formatEta(etaSec)}"
-                }
-            }
+            phase.update(combineDone, combineTotal, progressStrings.combining(combineDone, combineTotal))
             if (combineDone == combineTotal) {
-                speedText = "SPEED: --"
-                etaText = "ETA: --"
+                clearThroughput()
                 logCombineSummaryOnce()
             }
         }
@@ -1677,16 +1605,13 @@ class DashboardViewModel(
         // the combine phase as a whole is done here — don't leave the ring parked at 0%.
         indeterminate = false
         progress = 1f
-        speedText = "SPEED: --"
-        etaText = "ETA: --"
-        return Triple(combinedCount, combineSkippedCount, combineErrorCount)
+        clearThroughput()
+        return CombineCounts(combinedCount, combineSkippedCount, combineErrorCount)
     }
 
-
-    //META legacy metadata pass: full date+TIME from the history file's dateStr, plus GPS
-    //META when the history file provided coordinates — richer than the ZIP path's date-only tags.
-    //META Overlay files are skipped (combine consumes them; the combined output inherits the
-    //META main file's tags via exiftool copy) — matches the legacy Python behavior.
+    // Full date and time from the history file's dateStr, plus GPS when it has coordinates.
+    // Overlay files are skipped: combine consumes them, and the combined output inherits the
+    // main file's tags.
     private suspend fun legacyMetadataPass(
         presentItems: List<MemoryItem>,
         extractedFiles: List<String>,
@@ -1694,22 +1619,17 @@ class DashboardViewModel(
     ) {
         data class MetaTarget(val path: String, val dateStr: String?, val lat: Double?, val lon: Double?)
 
-        fun leafName(path: String): String {
-            val lastSlash = path.lastIndexOfAny(charArrayOf('/', '\\'))
-            return if (lastSlash != -1) path.substring(lastSlash + 1) else path
-        }
-
         // Owner lookup for extracted archive contents: "<base>-main.jpg" came from "<base>.zip".
         val itemByArchiveBase = presentItems
             .filter { it.downloadedPath?.endsWith(".zip", ignoreCase = true) == true }
-            .associateBy { leafName(it.downloadedPath!!).removeSuffix(".zip") }
+            .associateBy { VaultIndex.keyOf(it.downloadedPath!!).removeSuffix(".zip") }
 
         val targets = mutableListOf<MetaTarget>()
         presentItems
             .filter { it.downloadedPath != null && !it.downloadedPath.endsWith(".zip", ignoreCase = true) }
             .forEach { targets.add(MetaTarget(it.downloadedPath!!, it.dateStr, it.latitude, it.longitude)) }
         for (path in extractedFiles) {
-            val name = leafName(path)
+            val name = VaultIndex.keyOf(path)
             if ("-overlay." in name) continue
             val base = name.substringBefore("-main.").takeIf { it != name }
             val owner = base?.let { itemByArchiveBase[it] }
@@ -1726,64 +1646,27 @@ class DashboardViewModel(
         var failCount = 0
         var noDateCount = 0
         var done = 0
-        val metaEta = EtaEstimator()
+        val phase = PhaseProgress()
 
-        // outcome: "gps", "date", "fail", "nodate"
-        val channel = Channel<Pair<MetaTarget, String>>(Channel.UNLIMITED)
-        val semaphore = Semaphore(workerCount)
-
-        coroutineScope {
-            // Single consumer — serializes counters, UI state, and vault index updates.
-            launch {
-                for ((target, outcome) in channel) {
-                    when (outcome) {
-                        "gps" -> {
-                            gpsCount++
-                            downloadedMeta[leafName(target.path)] = FileMeta(hasGps = true, hasOverlay = false, latitude = target.lat, longitude = target.lon)
-                        }
-                        "date" -> dateCount++
-                        "fail" -> failCount++
-                        "nodate" -> noDateCount++
-                    }
-                    done++
-                    metaEta.record(done)
-                    progress = done.toFloat() / targets.size
-                    progressText = progressStrings.metadata(done, targets.size)
-                    val rate = metaEta.ratePerSec()
-                    if (rate != null) {
-                        speedText = "${rate.toInt().coerceAtLeast(1)} files/s"
-                        etaText = when (val etaSec = metaEta.etaSeconds(targets.size, done)) {
-                            null -> "ETA: --"
-                            0L -> "ETA: done"
-                            else -> "ETA: ${formatEta(etaSec)}"
-                        }
-                    }
+        processInParallel(
+            targets,
+            workerCount,
+            process = { target -> target to writeTags(target.path, target.dateStr, target.lat, target.lon) },
+        ) { (target, outcome) ->
+            when (outcome) {
+                TagOutcome.Gps -> {
+                    gpsCount++
+                    downloadedMeta[VaultIndex.keyOf(target.path)] = FileMeta(hasGps = true, hasOverlay = false, latitude = target.lat, longitude = target.lon)
                 }
+                TagOutcome.Date -> dateCount++
+                TagOutcome.NoDate -> noDateCount++
+                TagOutcome.Failed, TagOutcome.MislabeledWebp -> failCount++
             }
-
-            targets.map { target ->
-                async(ioDispatcher) {
-                    semaphore.withPermit {
-                        val outcome = runInterruptibleCompat {
-                            when {
-                                target.lat != null && target.lon != null ->
-                                    //META GPS + full datetime in one exiftool call
-                                    if (mediaProcessor.writeGpsMetadata(target.path, target.lat, target.lon, target.dateStr)) "gps" else "fail"
-                                target.dateStr != null ->
-                                    if (mediaProcessor.writeDateMetadata(target.path, target.dateStr)) "date" else "fail"
-                                else -> "nodate"
-                            }
-                        }
-                        channel.send(target to outcome)
-                    }
-                }
-            }.awaitAll()
-
-            channel.close()
+            done++
+            phase.update(done, targets.size, progressStrings.metadata(done, targets.size))
         }
 
-        speedText = "SPEED: --"
-        etaText = "ETA: --"
+        clearThroughput()
         val summary = buildString {
             append("[INFO] Metadata: ${gpsCount + dateCount} tagged ($gpsCount with GPS)")
             if (noDateCount > 0) append(", $noDateCount had no date in the history file")
@@ -1797,8 +1680,7 @@ class DashboardViewModel(
     private suspend fun runDeduplication(outDir: String, dryRun: Boolean) {
         log("[INFO] Scanning for duplicate files…${if (dryRun) " (preview — nothing will be deleted)" else ""}")
         progressText = progressStrings.dedupeScanning
-        speedText = "SPEED: --"
-        etaText = "ETA: --"
+        clearThroughput()
         // Hashing/deletion runs as one blocking call with no per-file callback — show that
         // honestly (BUG-04) instead of parking the ring at whatever value the prior phase
         // left it on.
@@ -1855,10 +1737,43 @@ internal suspend fun riffSkipLogLine(count: Int, samples: List<String>, combineR
 
 /** The main file of a combine result's pair, by name — what the user can find on disk. */
 private fun combineSubject(result: CombineResult): String =
-    result.sourcePaths.firstOrNull()?.substringAfterLast('/')?.substringAfterLast('\\')
-        ?: result.outputPath.substringAfterLast('/').substringAfterLast('\\').ifEmpty { result.uuid }
+    result.sourcePaths.firstOrNull()?.let(VaultIndex::keyOf)
+        ?: VaultIndex.keyOf(result.outputPath).ifEmpty { result.uuid }
 
-private class EtaEstimator(private val windowMs: Long = 30_000L) {
+/**
+ * Runs [process] over [items] on the IO dispatcher, at most [workers] at a time.
+ *
+ * [onResult] is called from a single coroutine, so it can update counters, UI state and the
+ * run's index without locking.
+ */
+private suspend fun <T, R> processInParallel(
+    items: Collection<T>,
+    workers: Int,
+    process: suspend (T) -> R,
+    onResult: (R) -> Unit,
+) {
+    val results = Channel<R>(Channel.UNLIMITED)
+    val permits = Semaphore(workers)
+    coroutineScope {
+        launch { for (result in results) onResult(result) }
+        items.map { item ->
+            async(ioDispatcher) {
+                currentCoroutineContext().ensureActive()
+                permits.withPermit { results.send(process(item)) }
+            }
+        }.awaitAll()
+        results.close()
+    }
+}
+
+private fun formatEta(seconds: Long): String = when {
+    seconds < 60 -> "${seconds}s"
+    seconds < 3600 -> "${seconds / 60}m ${seconds % 60}s"
+    else -> "${seconds / 3600}h ${(seconds % 3600) / 60}m"
+}
+
+/** Items per second over a sliding window, so an early slow stretch stops skewing the estimate. */
+private class ThroughputEstimator(private val windowMs: Long = 30_000L) {
     private data class Sample(val elapsedMs: Long, val done: Int)
     private val samples = ArrayDeque<Sample>()
     private val start = TimeSource.Monotonic.markNow()
@@ -1878,12 +1793,5 @@ private class EtaEstimator(private val windowMs: Long = 30_000L) {
         val delta = newest.done - oldest.done
         if (delta <= 0) return null
         return delta.toDouble() / windowDurationMs * 1000.0
-    }
-
-    fun etaSeconds(total: Int, done: Int): Long? {
-        val rate = ratePerSec() ?: return null
-        val remaining = (total - done).coerceAtLeast(0)
-        if (remaining == 0) return 0L
-        return (remaining / rate).toLong()
     }
 }

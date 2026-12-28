@@ -83,7 +83,6 @@ actual fun rememberPlatformPickers(): PlatformPickers {
             override fun sourceLabel(path: String): String? = inspected[path]?.label
             override fun pickExportFile(onResult: (String?) -> Unit) { onFile = onResult; fileLauncher.launch(arrayOf("*/*")) }
             override fun pickHtmlFile(onResult: (String?) -> Unit) = pickExportFile(onResult)
-            override fun pickFolder(onResult: (String?) -> Unit) = pickOutputFolder(onResult)
             override fun pickOutputFolder(onResult: (String?) -> Unit) = onResult(androidWorkingLibrary(context))
             override fun pickZipFolder(onResult: (String?) -> Unit) { onFolder = onResult; folderLauncher.launch(null) }
             override fun retainExportAccess(paths: Set<String>) {

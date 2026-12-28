@@ -65,12 +65,6 @@ interface OnboardingMemory {
     }
 }
 
-/** An [OnboardingMemory] that keeps the flag in memory, for tests and previews. */
-class InMemoryOnboardingMemory(private var completed: Boolean = false) : OnboardingMemory {
-    override fun isCompleted(): Boolean = completed
-    override fun markCompleted() { completed = true }
-}
-
 /**
  * Whether to open on the flow rather than the Dashboard.
  *

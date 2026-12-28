@@ -1,5 +1,6 @@
 package com.najdev.snapvault.parser
 
+import com.najdev.snapvault.metadata.SupportedMediaExtensions
 import com.najdev.snapvault.listZipEntries
 import com.najdev.snapvault.listZipEntryTimestamps
 import com.najdev.snapvault.isZipPngOverlay
@@ -36,8 +37,6 @@ object ZipImportParser {
         """^(\d{4}-\d{2}-\d{2})_([A-Za-z0-9\-]+)\.(\w+)$"""
     )
 
-    private val videoExtensions = setOf("mp4", "mov", "avi", "mkv", "m4v")
-
     // One filename parsed by either nameRegex or fallbackRegex, with everything the
     // entry-building pass needs — no regex re-matching happens after this point.
     private data class ParsedName(
@@ -59,10 +58,9 @@ object ZipImportParser {
         return null
     }
 
-    //META scans ZIP filesystem directly: extracts UUID, date, isVideo, overlay pairing
-    //META date comes from filename prefix (YYYY-MM-DD) — no time-of-day here; time must come from hist/json correlation
-    //META eliminates HTML parsing complexity and ensures filenames are source of truth
-    //META onUnmatched fires for each file in memories/ that doesn't match either regex — used for diagnostics
+    // Built from entry names and timestamps; overlays named .png are also checked for WebP
+    // content. The date is the file name's YYYY-MM-DD prefix, with no time of day. onUnmatched
+    // fires for each file in memories/ that matches neither pattern, apart from HTML pages.
     fun parseMemoriesFromZip(
         zipFilePath: String,
         onUnmatched: ((filePath: String) -> Unit)? = null
@@ -120,7 +118,7 @@ object ZipImportParser {
                         fileName = mainFile.fileName,
                         uuid = mainFile.uuid,
                         date = mainFile.date,
-                        isVideo = mainFile.ext in videoExtensions,
+                        isVideo = mainFile.ext in SupportedMediaExtensions.VIDEO,
                         hasOverlay = overlayFile != null,
                         overlayFileName = overlayFile?.fileName,
                         captureEpochSecond = entryTimestamps["memories/${mainFile.fileName}"],

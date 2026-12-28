@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import com.najdev.snapvault.ui.components.SectionCard
 import com.najdev.snapvault.ioDispatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -44,7 +45,7 @@ internal fun SupportSection(
     onCopyPage: ((String) -> Unit)? = null,
 ) {
     if (supportPageUrl.isNullOrBlank()) return
-    SettingsCard {
+    SectionCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsSectionLabel(
                 icon = Icons.Outlined.FavoriteBorder,

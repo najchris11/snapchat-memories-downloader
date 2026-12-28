@@ -3,6 +3,7 @@ package com.najdev.snapvault.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,6 +20,16 @@ import com.najdev.snapvault.PlatformPickers
 import com.najdev.snapvault.downloader.NoOpZipPipelineRunner
 import com.najdev.snapvault.metadata.MediaProcessor
 import com.najdev.snapvault.viewmodel.DashboardViewModel
+import com.najdev.snapvault.OutputFolderMemory
+import com.najdev.snapvault.VaultIndex
+import com.najdev.snapvault.model.FileMeta
+import com.najdev.snapvault.onboarding.OnboardingMemory
+import kotlinx.coroutines.runBlocking
+import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.IOException
+import okio.Path
+import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -29,6 +40,7 @@ import com.najdev.snapvault.LayoutOverride
 import com.najdev.snapvault.ThemeMode
 import com.najdev.snapvault.ui.theme.SnapVaultTheme
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** D12: the Reset control in Settings. */
@@ -107,25 +119,7 @@ class ResetIndexControlTest {
         var width by mutableStateOf(1280.dp)
         setContent {
             Box(Modifier.width(width).height(900.dp)) {
-                App(
-                    pickers = object : PlatformPickers {
-                        override fun pickHtmlFile(onResult: (String?) -> Unit) = onResult(null)
-                        override fun pickOutputFolder(onResult: (String?) -> Unit) = onResult(null)
-                        override fun pickZipFolder(onResult: (String?) -> Unit) = onResult(null)
-                        override fun pickMultipleZips(onResult: (List<String>) -> Unit) = onResult(emptyList())
-                    },
-                    mediaProcessor = object : MediaProcessor {
-                        override fun checkExifTool() = true
-                        override fun checkFFmpeg() = true
-                        override fun writeGpsMetadata(filePath: String, latitude: Double, longitude: Double, dateStr: String?) = true
-                        override fun writeDateMetadata(filePath: String, dateTimeUtc: String) = true
-                        override fun combineVideoWithOverlay(videoPath: String, overlayPath: String, outputPath: String) = true
-                    },
-                    zipPipelineRunner = NoOpZipPipelineRunner,
-                    fileSystem = FakeFileSystem(),
-                    outputFolderMemory = com.najdev.snapvault.OutputFolderMemory.None,
-                    onboardingMemory = com.najdev.snapvault.onboarding.OnboardingMemory.None,
-                )
+                SettingsApp()
             }
         }
         onNode(hasRole(Role.Tab) and hasText("Settings")).performClick()
@@ -140,5 +134,79 @@ class ResetIndexControlTest {
             onAllNodes(hasText("choose an output folder first", substring = true)).fetchSemanticsNodes().isNotEmpty(),
             "the compact layout's Settings did not show the outcome",
         )
+    }
+
+    @Composable
+    private fun SettingsApp(
+        fileSystem: FileSystem = FakeFileSystem(),
+        outputFolderMemory: OutputFolderMemory = OutputFolderMemory.None,
+    ) = App(
+        pickers = object : PlatformPickers {
+            override fun pickHtmlFile(onResult: (String?) -> Unit) = onResult(null)
+            override fun pickOutputFolder(onResult: (String?) -> Unit) = onResult(null)
+            override fun pickZipFolder(onResult: (String?) -> Unit) = onResult(null)
+            override fun pickMultipleZips(onResult: (List<String>) -> Unit) = onResult(emptyList())
+        },
+        mediaProcessor = object : MediaProcessor {
+            override fun checkExifTool() = true
+            override fun checkFFmpeg() = true
+            override fun writeGpsMetadata(filePath: String, latitude: Double, longitude: Double, dateStr: String?) = true
+            override fun writeDateMetadata(filePath: String, dateTimeUtc: String) = true
+        },
+        zipPipelineRunner = NoOpZipPipelineRunner,
+        fileSystem = fileSystem,
+        outputFolderMemory = outputFolderMemory,
+        onboardingMemory = OnboardingMemory.None,
+    )
+
+    // The phone layout launched the reset in its own scope, so widening the window while the
+    // index was being written cancelled it: the badges stayed, and Settings reported a failure.
+    @Test
+    fun clearingBadgesFinishesWhenTheLayoutChangesPartWay() = runComposeUiTest {
+        var width by mutableStateOf(400.dp)
+        val disk = FakeFileSystem().apply { createDirectories("/out".toPath()) }
+        runBlocking {
+            VaultIndex.write(disk, "/out", mapOf("a.jpg" to FileMeta(hasGps = true, hasOverlay = false, favorited = true)))
+        }
+        // Refusing the move keeps the reset waiting in VaultIndex's retry until the test lets go.
+        var refusals = 0
+        var held = true
+        val slowDisk = object : ForwardingFileSystem(disk) {
+            override fun atomicMove(source: Path, target: Path) {
+                if (held) {
+                    refusals++
+                    throw IOException("held open")
+                }
+                super.atomicMove(source, target)
+            }
+        }
+        val memory = object : OutputFolderMemory {
+            override fun load(): String = "/out"
+            override fun save(path: String?) = Unit
+        }
+        setContent { Box(Modifier.width(width).height(900.dp)) { SettingsApp(slowDisk, memory) } }
+
+        onNode(hasRole(Role.Tab) and hasText("Settings")).performClick()
+        onNode(hasText("Clear badges") and hasClickAction()).performScrollTo()
+        // Only the sidebar shows a run status, so it tells the two layouts apart.
+        val sidebar = hasText("Idle")
+        onAllNodes(sidebar).assertCountEquals(0)
+
+        // By hand from here: an idle wait would run the retry's delays out.
+        mainClock.autoAdvance = false
+        onNode(hasText("Clear badges") and hasClickAction()).performClick()
+        mainClock.advanceTimeByFrame()
+        width = 1280.dp
+        repeat(3) { mainClock.advanceTimeByFrame() }
+        onAllNodes(sidebar).assertCountEquals(1)
+        assertTrue(refusals > 0, "the reset has to be waiting when the layout changes")
+        assertTrue(VaultIndex.read(disk, "/out").getValue("a.jpg").hasGps, "the reset finished too early")
+
+        held = false
+        mainClock.autoAdvance = true
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodes(hasText("Badges cleared", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(false, VaultIndex.read(disk, "/out").getValue("a.jpg").hasGps)
     }
 }

@@ -1,10 +1,6 @@
 package com.najdev.snapvault.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.*
 import com.najdev.snapvault.viewmodel.DashboardViewModel
 import androidx.compose.foundation.rememberScrollState
@@ -18,8 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,6 +34,8 @@ import com.najdev.snapvault.usesAppOwnedLibrary
 import com.najdev.snapvault.isIosBuild
 import com.najdev.snapvault.platformMediaCapabilities
 import com.najdev.snapvault.platformSupportPageUrl
+import com.najdev.snapvault.ui.components.SectionCard
+import com.najdev.snapvault.ui.components.SegmentedChoice
 import com.najdev.snapvault.ui.theme.SnapVaultColors
 import com.najdev.snapvault.LayoutOverride
 import com.najdev.snapvault.ThemeMode
@@ -95,7 +92,7 @@ fun SettingsScreen(
         }
 
         // ── General Settings ──────────────────────────────────────────────────
-        SettingsCard {
+        SectionCard {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 SettingsSectionLabel(
                     icon = Icons.Outlined.Tune,
@@ -108,37 +105,7 @@ fun SettingsScreen(
                     title = stringResource(Res.string.set_theme_label),
                     description = stringResource(Res.string.set_theme_description),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .background(MaterialTheme.colorScheme.surfaceContainerLowest, RoundedCornerShape(8.dp))
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                            .padding(3.dp)
-                    ) {
-                        ThemeMode.values().forEach { mode ->
-                            val active = themeMode == mode
-                            val label = mode.label()
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else Color.Transparent)
-                                    .selectable(
-                                        selected = active,
-                                        role = Role.RadioButton,
-                                        onClick = { onThemeModeChange(mode) },
-                                    )
-                                    .minimumInteractiveComponentSize()
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
+                    SegmentedChoice(ThemeMode.entries, themeMode, { it.label() }, onThemeModeChange)
                 }
 
                 // Layout selector: force the phone (bottom-nav) or desktop (sidebar)
@@ -148,38 +115,8 @@ fun SettingsScreen(
                     title = stringResource(Res.string.set_layout_label),
                     description = stringResource(Res.string.set_layout_description),
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .background(MaterialTheme.colorScheme.surfaceContainerLowest, RoundedCornerShape(8.dp))
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                            .padding(3.dp)
-                    ) {
-                        LayoutOverride.values().forEach { option ->
-                            val active = layoutOverride == option
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) else Color.Transparent)
-                                    .selectable(
-                                        selected = active,
-                                        role = Role.RadioButton,
-                                        onClick = { onLayoutOverrideChange(option) },
-                                    )
-                                    .minimumInteractiveComponentSize()
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = option.label(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
+                    SegmentedChoice(LayoutOverride.entries, layoutOverride, { it.label() }, onLayoutOverrideChange)
                 }
-
             }
         }
 
@@ -187,7 +124,7 @@ fun SettingsScreen(
 
         // ── System Dependencies ───────────────────────────────────────────────
         if (showDependencySection) {
-            SettingsCard {
+            SectionCard {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     SettingsSectionLabel(
                         icon = Icons.Outlined.Terminal,
@@ -238,13 +175,13 @@ fun SettingsScreen(
                 }
             }
         } else {
-            SettingsCard {
+            SectionCard {
                 MediaEnvironmentSection(platformMediaCapabilities)
             }
         }
 
         // ── Advanced Tools ────────────────────────────────────────────────────
-        SettingsCard {
+        SectionCard {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 SettingsSectionLabel(
                     icon = Icons.Outlined.Build,
@@ -330,7 +267,7 @@ fun SettingsScreen(
         // The first-launch flow is shown once and then never volunteers itself again, so this
         // is the only way back to it. Above Support because it is help, not a tip jar.
         if (onShowOnboarding != null) {
-            SettingsCard {
+            SectionCard {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     SettingsSectionLabel(
                         icon = Icons.AutoMirrored.Outlined.HelpOutline,
@@ -400,7 +337,7 @@ private fun ManualUpdateSection(checkForUpdates: suspend () -> UpdateCheckResult
     val uriHandler = LocalUriHandler.current
     var checking by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<UpdateCheckResult?>(null) }
-    SettingsCard {
+    SectionCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(Res.string.set_update_privacy), style = MaterialTheme.typography.bodySmall)
             Button(enabled = !checking, onClick = {
@@ -462,21 +399,8 @@ private fun CapabilityList(capabilities: MediaCapabilities) {
 }
 
 @Composable
-fun SettingsCard(content: @Composable () -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Box(modifier = Modifier.padding(20.dp)) { content() }
-    }
-}
-
-@Composable
 fun SettingsSectionLabel(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     text: String
 ) {
     Row(
@@ -497,7 +421,7 @@ fun SettingsSectionLabel(
  */
 @Composable
 fun SettingsRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     description: String,
     modifier: Modifier = Modifier,
@@ -554,7 +478,7 @@ fun DependencyItem(
     name: String,
     description: String,
     status: DependencyStatus,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     modifier: Modifier = Modifier
 ) {
     val isReady = status == DependencyStatus.READY

@@ -12,7 +12,7 @@ import java.io.File
 
 class AndroidMediaProcessor : MediaProcessor {
     override fun checkExifTool(): Boolean = true // We use native ExifInterface
-    override fun checkFFmpeg(): Boolean = false // Not implemented yet for Android
+    override fun checkFFmpeg(): Boolean = false // No bundled FFmpeg; video overlays go through Media3
 
     override fun writeGpsMetadata(filePath: String, latitude: Double, longitude: Double, dateStr: String?): Boolean {
         return try {
@@ -68,11 +68,6 @@ class AndroidMediaProcessor : MediaProcessor {
         return if (match != null) {
             "${match.groupValues[1]}:${match.groupValues[2]}:${match.groupValues[3]} ${match.groupValues[4]}:${match.groupValues[5]}:${match.groupValues[6]}"
         } else null
-    }
-
-    override fun combineVideoWithOverlay(videoPath: String, overlayPath: String, outputPath: String): Boolean {
-        // Not yet implemented for Android (Phase 4)
-        return false
     }
 
     /**

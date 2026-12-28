@@ -44,10 +44,6 @@ class IosPickers : PlatformPickers {
         }
     }
 
-    override fun pickFolder(onResult: (String?) -> Unit) {
-        pickOutputFolder(onResult)
-    }
-
     // No picker: a Files folder chosen here was never bookmarked, so it stopped being readable
     // after a relaunch. The app-owned library in Documents is always reachable, and the Files
     // app shows it under On My iPhone > SnapVault.

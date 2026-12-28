@@ -7,9 +7,12 @@ data class VideoEncodeStats(val hardware: Int, val software: Int)
 interface MediaProcessor {
     fun checkExifTool(): Boolean
     fun checkFFmpeg(): Boolean
-    fun writeGpsMetadata(filePath: String, latitude: Double, longitude: Double, dateStr: String?): Boolean //META writes GPS + optional date; used in legacy pipeline only
-    fun writeDateMetadata(filePath: String, dateTimeUtc: String): Boolean //META writes date to a single file; used by default batch fallback
-    fun combineVideoWithOverlay(videoPath: String, overlayPath: String, outputPath: String): Boolean
+    fun writeGpsMetadata(filePath: String, latitude: Double, longitude: Double, dateStr: String?): Boolean
+    fun writeDateMetadata(filePath: String, dateTimeUtc: String): Boolean
+
+    // Desktop only, through FFmpeg. The mobile runners call their platform's asynchronous
+    // exporter directly, because this synchronous call could not be cancelled or drained.
+    fun combineVideoWithOverlay(videoPath: String, overlayPath: String, outputPath: String): Boolean = false
 
     // Burns an overlay PNG onto a still image. Defaults to false — "this platform did not
     // combine it" — rather than throwing, so a platform that cannot composite images leaves
@@ -37,7 +40,7 @@ interface MediaProcessor {
     // Default implementation falls back to per-file calls (works on Android/iOS without exiftool).
     // Desktop overrides this with a single exiftool invocation per media type group.
     // onError receives a human-readable message for each file that could not be tagged.
-    fun writeDateMetadataBatch( //META primary date write path for ZIP pipeline; date-only (no time, no GPS)
+    fun writeDateMetadataBatch(
         filePaths: List<String>,
         dateOnly: String,
         onError: ((String) -> Unit)? = null,

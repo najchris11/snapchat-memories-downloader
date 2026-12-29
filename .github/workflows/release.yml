@@ -18,6 +18,10 @@ name: Release
 # Dry runs (the default) build without staging or publishing, from any branch. Use one to test a
 # change to this workflow; `simulate_failure` fails one platform's build to show that nothing
 # is published when any platform fails.
+#
+# A published macOS build is always signed and notarized; without the credentials the release
+# fails rather than shipping an unsigned app. Dry runs are unsigned unless `sign_macos` is set.
+# Setup is in docs/CODE_SIGNING.md.
 on:
   workflow_dispatch:
     inputs:
@@ -30,6 +34,10 @@ on:
         type: choice
         default: none
         options: [none, macos-arm64, macos-x64, windows-x64, linux-x64]
+      sign_macos:
+        description: "Dry runs only: also sign and notarize the macOS installers (releases always do)"
+        type: boolean
+        default: false
 
 # One release at a time. A second run queues rather than cancelling one that may be mid-push.
 concurrency:
@@ -58,8 +66,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Test the release version script
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Test the release scripts
+        run: python3 -m unittest discover -s scripts -p 'test_release_*.py'
 
       # Refuses a version already released — e.g. a branch whose gradle.properties is behind
       # the latest tag — instead of re-tagging it or shipping a lower version.
@@ -78,6 +86,9 @@ jobs:
     needs: prepare
     name: build (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
+    # Holds the Apple credentials, and only lets approved branches use them. Unsigned dry runs
+    # stay outside it so that they still work from any branch.
+    environment: ${{ startsWith(matrix.target, 'macos-') && (!inputs.dry_run || inputs.sign_macos) && 'release-signing' || '' }}
     strategy:
       # Every platform runs to the end even when one fails, so a single run reports every
       # broken platform. Publishing is gated on all of them regardless.
@@ -103,6 +114,7 @@ jobs:
 
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
+      SIGN_MACOS: ${{ startsWith(matrix.target, 'macos-') && (!inputs.dry_run || inputs.sign_macos) }}
 
     steps:
       - uses: actions/checkout@v4
@@ -147,19 +159,40 @@ jobs:
         run: chmod +x gradlew
 
       # macOS and Windows binaries are committed to the repo; no download needed.
-      # Linux bundles only exiftool (gitignored; built fresh here, hash-verified by the
-      # script). FFmpeg is not bundled on Linux — the app resolves it from the system PATH.
+      # Linux bundles only exiftool (gitignored; the script copies the committed macOS archive
+      # after checking its hash). FFmpeg is not bundled on Linux — the app resolves it from the system PATH.
       - name: Prepare bundled runtime (Linux only)
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update && sudo apt-get install -y zip unzip
-          bash scripts/prepare-runtime-linux.sh
+        run: bash scripts/prepare-runtime-linux.sh
 
       # The version is passed on the command line rather than committed: nothing is pushed
       # until every platform has passed. -P overrides gradle.properties.
       - name: Run desktop test suite
         shell: bash
         run: ./gradlew :composeApp:desktopTest -Pcompose.javaHome="$JAVA_HOME" -Papp.version="$VERSION"
+
+      # After the tests, so that no test code runs while the certificate is available.
+      - name: Load the signing certificate
+        if: ${{ env.SIGN_MACOS == 'true' }}
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: python3 scripts/macos_signing.py keychain-create "$RUNNER_TEMP/signing.keychain-db"
+
+      # Compose does not sign a program zipped inside a jar. This changes only the runner's
+      # checkout: the committed archives stay the upstream builds the tests verified above.
+      - name: Sign the bundled FFmpeg
+        if: ${{ env.SIGN_MACOS == 'true' }}
+        run: |
+          bin=composeApp/src/desktopMain/resources/bin
+          python3 scripts/macos_signing.py sign-tools "$bin" "${{ matrix.bin_platform }}"
+          mkdir -p "$RUNNER_TEMP/signed-tools" "$RUNNER_TEMP/ffmpeg"
+          cp "$bin/manifest.json" "$RUNNER_TEMP/signed-tools/manifest.json"
+          # The hardened runtime can stop a program that signed correctly, so encode something.
+          unzip -q "$bin/${{ matrix.bin_platform }}/ffmpeg.zip" -d "$RUNNER_TEMP/ffmpeg"
+          "$RUNNER_TEMP/ffmpeg/ffmpeg" -hide_banner -loglevel error \
+            -f lavfi -i testsrc=duration=1:size=320x240 -f lavfi -i sine=duration=1 \
+            -c:v libx264 -c:a aac "$RUNNER_TEMP/ffmpeg/smoke.mp4"
 
       # packageRelease* is the "release" build type Gradle-side, but ProGuard is disabled
       # for it (composeApp/build.gradle.kts) — the default shrink pass corrupts merged
@@ -168,7 +201,12 @@ jobs:
       # what was actually validated.
       - name: Build & package desktop distribution (release variant)
         shell: bash
-        run: ./gradlew packageReleaseDistributionForCurrentOS -Pcompose.javaHome="$JAVA_HOME" -Papp.version="$VERSION" -PbundleTargetPlatform="${{ matrix.bin_platform }}"
+        run: |
+          signing=()
+          if [[ "$SIGN_MACOS" == "true" ]]; then
+            signing=(-Pcompose.desktop.mac.sign=true "-Pcompose.desktop.mac.signing.identity=$MACOS_SIGN_IDENTITY" "-Pcompose.desktop.mac.signing.keychain=$MACOS_SIGN_KEYCHAIN")
+          fi
+          ./gradlew packageReleaseDistributionForCurrentOS -Pcompose.javaHome="$JAVA_HOME" -Papp.version="$VERSION" -PbundleTargetPlatform="${{ matrix.bin_platform }}" "${signing[@]}"
 
       - name: Verify the DMG architecture
         if: runner.os == 'macOS'
@@ -178,6 +216,47 @@ jobs:
           dmgs=(composeApp/build/compose/binaries/main-release/dmg/*.dmg)
           [[ ${#dmgs[@]} -eq 1 ]] || { echo "::error::expected one DMG, found ${#dmgs[@]}"; exit 1; }
           bash scripts/verify-macos-arch.sh "${dmgs[0]}" "${{ matrix.arch }}"
+
+      - name: Sign and check the DMG
+        if: ${{ env.SIGN_MACOS == 'true' }}
+        run: |
+          dmg="$(echo composeApp/build/compose/binaries/main-release/dmg/*.dmg)"
+          python3 scripts/macos_signing.py sign-dmg "$dmg"
+          python3 scripts/macos_signing.py verify "$dmg" "$RUNNER_TEMP/signed-tools/manifest.json" "${{ matrix.bin_platform }}"
+
+      - name: Remove the signing certificate
+        if: ${{ always() && env.SIGN_MACOS == 'true' }}
+        run: python3 scripts/macos_signing.py keychain-delete "$RUNNER_TEMP/signing.keychain-db"
+
+      - name: Notarize the DMG
+        if: ${{ env.SIGN_MACOS == 'true' }}
+        timeout-minutes: 75
+        env:
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          dmg="$(echo composeApp/build/compose/binaries/main-release/dmg/*.dmg)"
+          python3 scripts/macos_signing.py notarize "$dmg" --log "$RUNNER_TEMP/notarization.json"
+
+      - name: Keep Apple's notarization log
+        if: ${{ always() && env.SIGN_MACOS == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: notarization-log-${{ matrix.target }}
+          path: ${{ runner.temp }}/notarization.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # Outside installer-*, which is published file for file.
+      - name: Stage the signed tool manifest
+        if: ${{ env.SIGN_MACOS == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-tools-${{ matrix.target }}
+          path: ${{ runner.temp }}/signed-tools/manifest.json
+          if-no-files-found: error
+          retention-days: 7
 
       # Named for platform and architecture, so the Intel and Apple Silicon DMGs cannot
       # overwrite each other on the release and a user can tell which to download.
@@ -292,10 +371,21 @@ jobs:
           merge-multiple: true
           path: dist
 
+      - name: Collect the signed tool manifests
+        uses: actions/download-artifact@v4
+        with:
+          pattern: signed-tools-*
+          path: ${{ runner.temp }}/signed-tools
+
       # Checksums for every download, plus the provenance of the tools bundled inside them.
+      # Signing changes FFmpeg's hashes, so the committed manifest no longer describes the Mac
+      # builds; merging also refuses to continue if either of them was not signed.
       - name: Checksums and tool manifest
         run: |
-          cp composeApp/src/desktopMain/resources/bin/manifest.json dist/bundled-tools-manifest.json
+          python3 scripts/macos_signing.py merge-manifest \
+            composeApp/src/desktopMain/resources/bin/manifest.json \
+            "$RUNNER_TEMP"/signed-tools/*/manifest.json \
+            --output dist/bundled-tools-manifest.json
           (cd dist && sha256sum -- * > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
@@ -351,7 +441,8 @@ jobs:
           {
             echo "### Dry run: v${{ needs.prepare.outputs.version }} was not published"
             echo
-            echo "Every platform built, tested and packaged. A real run would have published:"
+            echo "Every platform built, tested and packaged. macOS signed and notarized: ${{ inputs.sign_macos }}."
+            echo "A real run always signs macOS, and would have published:"
             echo
             echo '```'
             (cd dist && sha256sum -- *)

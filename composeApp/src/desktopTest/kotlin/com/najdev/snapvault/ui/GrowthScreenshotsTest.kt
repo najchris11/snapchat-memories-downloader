@@ -25,15 +25,18 @@ import kotlin.test.Test
 /** Artifact exporter only: generated sample media, never personal exports. */
 @OptIn(ExperimentalTestApi::class)
 class GrowthScreenshotsTest {
+    // Not a literal /tmp: Windows has none, and the release runs this suite there too.
+    private val tempDir = File(System.getProperty("java.io.tmpdir"))
+
     @Test fun dashboard() = runComposeUiTest {
         val vm = idleDashboardViewModel()
         setContent { Box(Modifier.size(1200.dp, 820.dp)) { SnapVaultTheme(darkMode = true) { Surface { DashboardScreen(vm, {}) } } } }
         waitForIdle()
-        File("/tmp/snapvault-dashboard.png").writeBytes(Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+        File(tempDir, "snapvault-dashboard.png").writeBytes(Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)!!.bytes)
         vm.dispose()
     }
     @Test fun library() = runComposeUiTest {
-        val folder = File("/tmp/snapvault-growth-demo").apply { mkdirs() }
+        val folder = File(tempDir, "snapvault-growth-demo").apply { mkdirs() }
         repeat(6) { i ->
             val image = BufferedImage(800, 600, BufferedImage.TYPE_INT_RGB)
             image.createGraphics().apply {
@@ -50,6 +53,6 @@ class GrowthScreenshotsTest {
         waitUntil(timeoutMillis = 10_000) { onAllNodes(hasText("2024-01-12_Demo1")).fetchSemanticsNodes().isNotEmpty() }
         waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("2024-06-12_Demo6"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         waitForIdle()
-        File("/tmp/snapvault-library.png").writeBytes(Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)!!.bytes)
+        File(tempDir, "snapvault-library.png").writeBytes(Image.makeFromBitmap(onRoot().captureToImage().asSkiaBitmap()).encodeToData(EncodedImageFormat.PNG)!!.bytes)
     }
 }

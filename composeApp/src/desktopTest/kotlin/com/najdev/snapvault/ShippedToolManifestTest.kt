@@ -112,7 +112,14 @@ class ShippedToolManifestTest {
             },
         ).readText()
 
-        val missing = manifest.filterNot { entry -> entry.string("upstreamSha256")!! in script(entry.string("platform")!!) }
+        // Linux downloads nothing: it reuses the committed macOS ExifTool, so its script checks
+        // that archive, and its entry has to describe the same upstream release.
+        val linux = manifest.single { it.string("platform") == "linux-x64" }
+        val reused = manifest.single { it.string("archive") == "darwin-arm64/exiftool.zip" }
+        assertTrue(reused.string("archiveSha256")!! in script("linux"), "the Linux script does not verify the archive it copies")
+        for (key in listOf("version", "upstreamSha256")) assertEquals(reused.string(key), linux.string(key), "Linux ExifTool $key")
+
+        val missing = (manifest - linux).filterNot { entry -> entry.string("upstreamSha256")!! in script(entry.string("platform")!!) }
             .map { "${it.string("platform")}/${it.string("tool")}: script does not verify ${it.string("upstreamSha256")}" }
         assertTrue(missing.isEmpty(), missing.joinToString("\n"))
 

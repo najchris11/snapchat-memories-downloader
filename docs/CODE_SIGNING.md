@@ -1,6 +1,6 @@
 # Desktop installation, signing, and distribution roadmap
 
-Updated: 2026-09-16. Desktop only. This is a setup plan, not a claim that the latest
+Updated: 2026-12-27. Desktop only. This is a setup plan, not a claim that the latest
 installers have passed release acceptance testing.
 
 ## Budget and immediate priority
@@ -18,7 +18,7 @@ the bundled ExifTool. Verify these expectations against the actual installers.
 
 | Platform | Immediate path, no signing purchase | Later improvement |
 |---|---|---|
-| macOS | Existing unsigned DMG; explain the app-specific opening exception | Developer ID signing, notarization, and stapling |
+| macOS | v1.0.15 and earlier are unsigned; explain the app-specific opening exception | Built into the release workflow; see [macOS signing and notarization](#macos-signing-and-notarization) |
 | Windows | Existing unsigned MSI; disclose possible SmartScreen warnings | Free Store MSIX distribution, or paid signing for direct downloads |
 | Linux | Existing DEB; explain supported distributions and dependencies | Declare dependencies, then investigate Flathub |
 
@@ -191,35 +191,44 @@ Sources: [Azure setup](https://learn.microsoft.com/en-us/azure/artifact-signing/
 Identity approval has no dependable same-day completion. Do not start a recurring paid
 service just to meet the proposed weekend timeline.
 
-## Later: macOS signing and notarization
+## macOS signing and notarization
 
-When affordable, enroll in the [Apple Developer Program](https://developer.apple.com/programs/)
-(normally US$99/year; check local pricing). Use **Developer ID Application** for this
-outside-the-Store app, not an App Store distribution certificate. Account activation is
-separate from submitting a built artifact to notarization.
+`release.yml` signs, notarizes and staples both DMGs through `scripts/macos_signing.py`. A
+real release always does this and fails without the credentials. A dry run does it only when
+`sign_macos` is ticked, so unsigned dry runs work from any branch without them. Local builds
+are unsigned.
 
-Implementation plan:
+FFmpeg needs its own step. Compose signs the libraries inside jars, but not a program in a zip
+inside a jar. The workflow signs it in the runner's checkout after the tests have checked the
+committed archives, which stay the upstream builds. The published
+`bundled-tools-manifest.json` records both the signed and the original hashes.
 
-1. Create/import the Developer ID certificate and private key. Store CI credentials
-   securely; use a temporary build keychain and clean it up afterward.
-2. Configure Compose's signing/notarization options for the repo's plugin version.
-   Verify task names and configuration against its documentation before integration.
-3. Sign required nested native code and helper executables before sealing the app;
-   configure hardened runtime, secure timestamps, and only necessary JVM entitlements.
-   Inspect compressed helper payloads as well as visibly nested executables.
-4. Package, submit with `notarytool`, wait for acceptance, review the log, and staple
-   the ticket to the distributed DMG/app as appropriate. Verify stapling explicitly.
-5. Test the final browser-downloaded artifact on a clean Mac, including media tools
-   after extraction, every shipped architecture, and offline first launch.
+ExifTool's test suite includes an old Mac library that Apple would refuse. It is never run, so
+signed builds leave it out and list it under `omittedFiles`.
 
-Potential CI secrets: `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `APPLE_ID`,
-`APPLE_APP_PASSWORD`, `APPLE_TEAM_ID`. API-key authentication is another option where
-supported. Keep secrets out of Gradle files, logs, and source control.
+### Setup
 
-The previous guide asserted that extracted helpers necessarily inherit quarantine and
-suggested automatically removing it. That was too broad. Inspect actual artifacts and
-runtime behavior, correctly sign/distribute helpers, and do not build a security bypass
-into the extractor as a substitute for proper distribution.
+Create a GitHub environment named `release-signing`, limit it to `main` and `develop`, and add:
+
+| Secret | Value |
+|---|---|
+| `MACOS_CERT_P12_BASE64` | Developer ID Application certificate, private key and Apple's intermediate, as a base64 `.p12` |
+| `MACOS_CERT_PASSWORD` | The `.p12` password |
+| `APPLE_API_KEY_P8_BASE64` | App Store Connect team API key (Developer role), as base64 |
+| `APPLE_API_KEY_ID` | Its Key ID |
+| `APPLE_API_ISSUER_ID` | The Issuer ID shown above the key list |
+
+Create the environment first. GitHub creates a missing one on first use, with no branch limit.
+
+With OpenSSL 3, export the `.p12` using `-legacy`; macOS cannot import the newer default
+encryption. Keep a backup of the private key and the `.p8`, since Apple stores neither for you.
+
+### Before the first signed release
+
+- [ ] Run a dry run with `sign_macos` and read the notarization log it uploads.
+- [ ] Download each DMG in a browser on a Mac that has never run SnapVault, then open it offline.
+- [ ] Import an export containing a video with an overlay, which runs FFmpeg and ExifTool.
+- [ ] After publishing, remove the macOS workaround from the README and website.
 
 Sources: [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution),
 [Resolving notarization issues](https://developer.apple.com/documentation/security/resolving-common-notarization-issues),

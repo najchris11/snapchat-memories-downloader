@@ -49,7 +49,7 @@ test-data/
 plan*.md
 investigate_*.py
 
-# ── Linux bundled binaries (large; downloaded by scripts/prepare-runtime-linux.sh) ──
+# ── Linux bundled binaries (copied by scripts/prepare-runtime-linux.sh) ──
 composeApp/src/desktopMain/resources/bin/linux-x64/*.zip
 composeApp/src/desktopMain/resources/bin/linux-x64/*.tar.xz
 composeApp/src/desktopMain/resources/bin/linux-x64/*.tar.gz

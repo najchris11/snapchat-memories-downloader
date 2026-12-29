@@ -3,7 +3,7 @@
 
 `gh release create` without `--notes-file` left v1.0.12, v1.0.13, and v1.0.15 with
 `body: null`, leaving non-technical visitors facing six bare asset filenames with no
-hint about Apple Silicon vs Intel or macOS Gatekeeper / Windows SmartScreen prompts.
+hint about Apple Silicon vs Intel or Windows SmartScreen prompts.
 """
 
 import argparse
@@ -57,9 +57,9 @@ def render_release_notes(tag, previous_tag, commit_subjects, repo):
         "",
         "> **Step-by-step guide & 2-minute walkthrough:** https://snapvault.naj-dev.com/tutorial",
         "",
-        "### First-launch notes (unsigned open-source builds)",
-        "- **macOS (Sequoia 15+ / Sonoma):** Drag **SnapVault** to **Applications** and try to open it once. When macOS blocks it, open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**.",
-        "- **Windows:** If SmartScreen displays *Windows protected your PC*, click **More info → Run anyway**.",
+        "### First-launch notes",
+        "- **macOS:** Drag **SnapVault** to **Applications** and open it. This build is signed and notarized by Apple.",
+        "- **Windows:** This installer is not signed. If SmartScreen displays *Windows protected your PC*, click **More info → Run anyway**.",
         "- **Linux:** Install runtime prerequisites for metadata & video overlay compositing: `sudo apt install ffmpeg perl`.",
         "",
     ]

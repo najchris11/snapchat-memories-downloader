@@ -494,12 +494,12 @@ class DashboardViewModel(
 
     fun changeImportMode(mode: ImportMode) { importMode = mode }
 
-    /** Runs the import again, deleting each ZIP as its contents are verified. */
+    /** Imports the ZIPs the offer listed, deleting each one as its contents are verified. */
     fun acceptLowSpaceOffer() {
-        if (lowSpaceOffer == null) return
+        val offer = lowSpaceOffer ?: return
         lowSpaceOffer = null
         with(pipelineOptions) {
-            startSync(runDownload, runMetadata, preciseMatching, runCombine, runDedupe, dryRun, lowSpaceMode = true, keepOriginals = keepOriginals)
+            startSync(runDownload, runMetadata, preciseMatching, runCombine, runDedupe, dryRun, lowSpaceMode = true, keepOriginals = keepOriginals, onlyArchives = offer.archivePaths)
         }
     }
 
@@ -534,6 +534,10 @@ class DashboardViewModel(
         // option: it only ever arrives from a user accepting the offer below, for one run (D20).
         lowSpaceMode: Boolean = false,
         keepOriginals: Boolean = DEFAULT_KEEP_ORIGINALS,
+        // Imports exactly these ZIPs instead of the current selection. An accepted offer passes
+        // the ones it listed: the selection, or a selected folder's contents, may have changed
+        // since, and consent to delete covers only what the user was shown (#76).
+        onlyArchives: List<String>? = null,
     ) {
         // A double-click racing recomposition (before isRunning disables the button)
         // must not launch a second concurrent pipeline.
@@ -575,7 +579,7 @@ class DashboardViewModel(
                     throw PipelineAbortException(e.message ?: "This library is already being updated.", e)
                 }
                 try {
-                    if (importMode == ImportMode.Zip) {
+                    if (onlyArchives != null || importMode == ImportMode.Zip) {
                         runZipPipeline(
                             outDir,
                             runMetadata,
@@ -586,6 +590,7 @@ class DashboardViewModel(
                             workerCount,
                             lowSpaceMode,
                             keepOriginals,
+                            onlyArchives,
                         )
                     } else {
                         runLegacyPipeline(outDir, runDownload, runMetadata, runCombine, runDedupe, dryRun, workerCount, keepOriginals)
@@ -974,10 +979,12 @@ class DashboardViewModel(
         workerCount: Int,
         lowSpaceMode: Boolean = false,
         keepOriginals: Boolean,
+        onlyArchives: List<String>?,
     ) {
         log("[INFO] Scanning for ZIP files…")
         val selectedFolder = zipFolder
         val zipFiles: List<String> = when {
+            onlyArchives != null -> onlyArchives
             selectedZipFiles.isNotEmpty() -> selectedZipFiles
             selectedFolder != null -> zipPipelineRunner.listZipFiles(selectedFolder)
             else -> throw PipelineAbortException(getString(Res.string.zip_source_missing_error))
@@ -1066,7 +1073,7 @@ class DashboardViewModel(
                 // can do about it, and only they can decide to do it (D20).
                 if (lowSpaceDeleteEnabled && plan.fits) {
                     lowSpaceOffer = LowSpaceOffer(
-                        archiveNames = plan.archives.map { VaultIndex.keyOf(it.path) },
+                        archivePaths = plan.archives.map { it.path },
                         reclaimableBytes = plan.reclaimableBytes,
                         requiredBytes = budget.requiredBytes,
                         availableBytes = budget.availableBytes,

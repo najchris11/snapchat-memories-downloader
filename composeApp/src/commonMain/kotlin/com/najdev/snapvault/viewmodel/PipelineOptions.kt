@@ -3,6 +3,7 @@ package com.najdev.snapvault.viewmodel
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.najdev.snapvault.VaultIndex
 
 // Pipeline option defaults, named rather than inlined so they can be asserted. The N1
 // blocker was a combination of three of these — a destructive step enabled, its preview
@@ -44,11 +45,15 @@ internal class PipelineOptions {
  * which archives, how much they would free, and the gap that makes it necessary.
  */
 internal data class LowSpaceOffer(
-    val archiveNames: List<String>,
+    // The ZIPs consent covers. Accepting imports these, not whatever is selected by then (#76).
+    val archivePaths: List<String>,
     val reclaimableBytes: Long,
     val requiredBytes: Long,
     val availableBytes: Long,
-)
+) {
+    /** Derived, so the names a user agrees to cannot differ from the files that are deleted. */
+    val archiveNames: List<String> get() = archivePaths.map(VaultIndex::keyOf)
+}
 
 /** Read-only preflight; the run measures again because free space can change. */
 internal data class ImportSpaceEstimate(

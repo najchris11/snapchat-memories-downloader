@@ -1,6 +1,7 @@
 package com.najdev.snapvault.viewmodel
 
 import com.najdev.snapvault.ImportManifest
+import com.najdev.snapvault.ImportMode
 import com.najdev.snapvault.OutputFolderMemory
 import com.najdev.snapvault.PlatformPickers
 import com.najdev.snapvault.ZipSourceMode
@@ -70,10 +71,10 @@ class LowSpaceImportTest {
         return zip
     }
 
-    private class Pickers(private val zips: List<String>) : PlatformPickers {
+    private inner class Pickers(private val zips: List<String>) : PlatformPickers {
         override fun pickHtmlFile(onResult: (String?) -> Unit) = onResult(null)
         override fun pickOutputFolder(onResult: (String?) -> Unit) = onResult(null)
-        override fun pickZipFolder(onResult: (String?) -> Unit) = onResult(null)
+        override fun pickZipFolder(onResult: (String?) -> Unit) = onResult(zipDir.path)
         override fun pickMultipleZips(onResult: (List<String>) -> Unit) = onResult(zips)
     }
 
@@ -246,6 +247,93 @@ class LowSpaceImportTest {
         assertEquals(listOf("part1.zip"), offer.archiveNames)
         assertEquals(2 * gb, offer.reclaimableBytes)
         assertTrue(zips.single().exists(), "an offer deletes nothing on its own")
+        viewModel.dispose()
+    }
+
+    /** Runs an import that does not fit, leaving the view model holding an offer for part1.zip. */
+    private fun offeredPart1(choose: DashboardViewModel.() -> Unit): DashboardViewModel {
+        val gb = 1024L * 1024 * 1024
+        val refusing = budgetOverriding(DesktopZipPipelineRunner(DesktopMediaProcessor())) { archives ->
+            ExtractionBudget(
+                requiredBytes = 8 * gb,
+                availableBytes = 3 * gb,
+                archives = archives.map { it.copy(requiredBytes = gb, archiveBytes = gb, onOutputVolume = true) },
+            )
+        }
+        // The accepted import measures free space again; this machine's real figure must not decide.
+        val runner = object : ZipPipelineRunner by refusing {
+            override fun availableSpace(outputDir: String): Long = 10 * gb
+        }
+        val viewModel = viewModel(emptyList(), runner, lowSpaceDeleteEnabled = true).apply {
+            pipelineOptions.runMetadata = false
+            pipelineOptions.runCombine = false
+            pipelineOptions.runDedupe = false
+            choose()
+        }
+        viewModel.startSync()
+        await(viewModel)
+        assertEquals(listOf("part1.zip"), assertNotNull(viewModel.lowSpaceOffer).archiveNames)
+        return viewModel
+    }
+
+    private fun DashboardViewModel.acceptAndAwait() {
+        acceptLowSpaceOffer()
+        await(this)
+        assertTrue(logs.any { "Low-space import" in it }, logs.toString())
+    }
+
+    // Accepting re-listed the source folder, so a ZIP that arrived while the dialog was open was
+    // imported and then permanently deleted, though the dialog had never named it (#76).
+    @Test
+    fun acceptingTheOfferLeavesAZipAddedToTheFolderSinceAlone() {
+        val offered = exportZip("part1.zip", listOf("2024-01-01_aaa-main.jpg"))
+        val viewModel = offeredPart1 { pickExportFolder() }
+
+        val added = exportZip("part2.zip", listOf("2024-01-02_bbb-main.jpg"))
+        viewModel.acceptAndAwait()
+
+        assertTrue(added.exists(), "part2.zip was deleted without ever being offered")
+        assertFalse(File(outDir, "2024-01-02_bbb-main.jpg").exists(), "only the listed ZIPs were agreed to")
+        assertFalse(offered.exists(), "the ZIP that was offered is imported and deleted")
+        assertTrue(File(outDir, "2024-01-01_aaa-main.jpg").isFile)
+        viewModel.dispose()
+    }
+
+    // Accepting ran whatever was selected by then. A picker opened before the refusal can answer
+    // after it, so consent for one ZIP deleted another (#76).
+    @Test
+    fun acceptingTheOfferIgnoresASelectionMadeAfterIt() {
+        val offered = exportZip("part1.zip", listOf("2024-01-01_aaa-main.jpg"))
+        val other = File(workDir, "other").apply { mkdirs() }
+            .let { exportZip("other.zip", listOf("2024-01-02_bbb-main.jpg")).copyTo(File(it, "other.zip")) }
+        File(zipDir, "other.zip").delete()
+        val viewModel = offeredPart1 { selectExportSource(offered.path) }
+
+        viewModel.selectExportSource(other.path)
+        assertEquals(listOf(other.path), viewModel.selectedZipFiles, "the selection has to have changed")
+        viewModel.acceptAndAwait()
+
+        assertTrue(other.exists(), "other.zip was deleted without ever being offered")
+        assertFalse(File(outDir, "2024-01-02_bbb-main.jpg").exists(), "only the listed ZIPs were agreed to")
+        assertTrue(File(outDir, "2024-01-01_aaa-main.jpg").isFile)
+        assertFalse(offered.exists(), "the ZIP that was offered is imported and deleted")
+        viewModel.dispose()
+    }
+
+    // The same late answer can be a history file, which would have sent the accepted import down
+    // the download pipeline instead.
+    @Test
+    fun acceptingTheOfferStillImportsTheZipsWhenAHistoryFileWasPickedSince() {
+        val offered = exportZip("part1.zip", listOf("2024-01-01_aaa-main.jpg"))
+        val history = File(workDir, "memories_history.json").apply { writeText("""{"Saved Media":[]}""") }
+        val viewModel = offeredPart1 { selectExportSource(offered.path) }
+
+        viewModel.selectExportSource(history.path)
+        assertEquals(ImportMode.Legacy, viewModel.importMode, "the selection has to have changed")
+        viewModel.acceptAndAwait()
+
+        assertFalse(offered.exists())
+        assertTrue(File(outDir, "2024-01-01_aaa-main.jpg").isFile)
         viewModel.dispose()
     }
 

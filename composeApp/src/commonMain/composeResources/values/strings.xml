@@ -382,6 +382,14 @@
         <item quantity="one">%1$d ZIP file</item>
         <item quantity="other">%1$d ZIP files</item>
     </plurals>
+    <plurals name="count_zip_media_entries">
+        <item quantity="one">%1$d ZIP media entry extracted or already present</item>
+        <item quantity="other">%1$d ZIP media entries extracted or already present</item>
+    </plurals>
+    <plurals name="zip_ambiguous_gps_warning">
+        <item quantity="one">%1$d memory had an ambiguous capture timestamp or conflicting location. GPS was omitted to avoid tagging the wrong media.</item>
+        <item quantity="other">%1$d memories had an ambiguous capture timestamp or conflicting location. GPS was omitted to avoid tagging the wrong media.</item>
+    </plurals>
     <plurals name="count_files">
         <item quantity="one">%1$d file</item>
         <item quantity="other">%1$d files</item>

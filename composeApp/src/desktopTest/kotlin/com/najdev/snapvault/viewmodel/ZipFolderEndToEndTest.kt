@@ -232,6 +232,34 @@ class ZipFolderEndToEndTest {
         }
     }
 
+    @Test
+    fun extractionSummaryCountsZipEntriesSharingOneOutputFile() {
+        val name = "2024-03-11_AAA-main.jpg"
+        val bytes = jpeg(0xCC3322)
+        val history = """{"Saved Media":[{"Date":"2024-03-11 12:34:56 UTC","Media Type":"Image","Location":"Latitude, Longitude: 40.012688, -83.066986"}]}"""
+        exportZip("memories-1.zip", name, bytes, "2024-03-11T12:34:56Z", history)
+        exportZip("memories-2.zip", name, bytes, "2024-03-11T12:34:56Z")
+        val viewModel = viewModel(RecordingMetadata())
+
+        try {
+            viewModel.importFolder()
+
+            // Two extraction outcomes can describe the same physical file. The old
+            // completion summary incorrectly reported both outcomes as files on disk.
+            assertEquals(listOf(name), scanMediaFiles(library.path).map { File(it.id).name })
+            assertTrue(
+                viewModel.logs.any { it.startsWith("[WARN] 2 memories had an ambiguous capture timestamp or conflicting location.") },
+                viewModel.logs.joinToString("\n"),
+            )
+            assertTrue(
+                "[SUCCESS] Done — 2 memories, 2 ZIP media entries extracted or already present." in viewModel.logs,
+                viewModel.logs.joinToString("\n"),
+            )
+        } finally {
+            viewModel.dispose()
+        }
+    }
+
     // A file picker used to leave the folder mode active, so Start scanned a folder
     // instead of importing the selected archive. Re-running must also skip existing media.
     @Test

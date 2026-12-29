@@ -1160,6 +1160,9 @@ class DashboardViewModel(
                     log("[INFO] $message$fallback")
                 }
                 plan.warnings.forEach { log("[WARN] $it") }
+                if (plan.ambiguousMemoryCount > 0) {
+                    log("[WARN] ${plural(Res.plurals.zip_ambiguous_gps_warning, plan.ambiguousMemoryCount)}")
+                }
                 if (plan.targets.isEmpty()) {
                     log("[WARN] Precise matching found no files to tag; writing dates only.")
                     writeZipDateMetadata(itemsByZip, outDir, workerCount, downloadedMeta)
@@ -1184,7 +1187,7 @@ class DashboardViewModel(
 
         val summary = buildString {
             append("[SUCCESS] Done — ${plural(Res.plurals.count_memories, totalMemoryCount)}")
-            append(", ${plural(Res.plurals.count_files, extractedCount + skippedCount)} on disk")
+            append(", ${plural(Res.plurals.count_zip_media_entries, extractedCount + skippedCount)}")
             if (combine.combined > 0) {
                 append(", ${plural(Res.plurals.count_overlays, combine.combined)} combined")
                 if (combine.skipped > 0) append(" (${plural(Res.plurals.count_overlay_pairs, combine.skipped)} skipped)")

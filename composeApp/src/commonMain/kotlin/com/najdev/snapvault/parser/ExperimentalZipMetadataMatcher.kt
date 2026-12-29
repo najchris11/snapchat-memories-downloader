@@ -18,6 +18,7 @@ data class ZipMetadataPlan(
     val targets: List<ZipMetadataTarget>,
     val warnings: List<String> = emptyList(),
     val matchSummary: ZipMatchSummary? = null,
+    val ambiguousMemoryCount: Int = 0,
 )
 
 data class ZipMatchSummary(val matched: Int, val total: Int)
@@ -113,7 +114,7 @@ fun buildExperimentalZipMetadataPlan(
 
     val targets = mutableListOf<ZipMetadataTarget>()
     var matchedCount = 0
-    var ambiguousLocationCount = 0
+    var ambiguousMemoryCount = 0
 
     for (entry in entries) {
         if (entry.isStandaloneOverlay) {
@@ -137,7 +138,7 @@ fun buildExperimentalZipMetadataPlan(
         // matching row. Do not copy one row's GPS onto every file in that group.
         val unpairedFile = filesByKey.getValue(key) > recordsByKey.getValue(key).size
         if (unpairedFile || (recordsByKey.getValue(key).size > 1 && record.latitude == null)) {
-            ambiguousLocationCount++
+            ambiguousMemoryCount++
         }
 
         val target = ZipMetadataTarget(
@@ -158,11 +159,7 @@ fun buildExperimentalZipMetadataPlan(
         warnings += "No files could be matched to memories_history.json by exact capture timestamp; using ZIP capture times or filename dates."
     }
     val matchSummary = if (matchedCount > 0) ZipMatchSummary(matchedCount, memoryEntries.size) else null
-    if (ambiguousLocationCount > 0) {
-        warnings += "$ambiguousLocationCount file(s) had an ambiguous capture timestamp or conflicting location; GPS was omitted for those to avoid tagging the wrong file."
-    }
-
-    return ZipMetadataPlan(targets, warnings, matchSummary)
+    return ZipMetadataPlan(targets, warnings, matchSummary, ambiguousMemoryCount)
 }
 
 // Multiple JSON records can share the same (media type, second) key — e.g. a burst of
